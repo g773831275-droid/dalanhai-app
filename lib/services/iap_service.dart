@@ -2,18 +2,21 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:in_app_purchase/in_app_purchase.dart';
-import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart';
 
 /// 苹果 IAP 服务（仅 iOS 调用；Android 不碰本类——支付宝链路完全独立）。
 ///
-/// ⚠️ StoreKit1 回退：in_app_purchase 3.x iOS 默认 StoreKit2，其
-/// verificationData 是 JWS 交易串；后端走经典 verifyReceipt 验签接口，
-/// 需要 SK1 base64 收据 → 首次使用前必须 enableStoreKit1()。
-/// 该调用必须在 InAppPurchase.instance 首次访问之前执行。
+/// ⚠️ v3.2 已迁移 StoreKit2：in_app_purchase_storekit 0.4.17 默认启用 SK2，
+/// 不再调 enableStoreKit1() 回退旧队列（回调卡顿根因）。
+/// SK2 凭证：verificationData.serverVerificationData = signedTransaction JWS
+/// → 后端本地验签（x5c 链锚定 Apple Root CA-G3）；掉单兜底 = Transaction.updates
+/// 启动重推未 finish 交易 + 后端补单轮询（留档 JWS 本地重验）。
 class IapService {
   IapService._();
 
   static final IapService instance = IapService._();
+
+  /// RewardSheet 打开状态标记（main.dart 全局订阅据此让位，防双回调）
+  static bool rewardSheetAttached = false;
 
   /// 支持档位（与后端 APPLE 白名单、安卓支付宝档位一一对应：1/6/30/68/198 元）
   /// ⚠️ 产品 ID 以 App Store Connect 实际配置为准（无点号 supportN，2026-11-23 更新）
@@ -24,13 +27,11 @@ class IapService {
   /// 档位金额 → 产品 ID（reward_sheet iOS 分支用；tier 为元整数值）
   static String productIdForTier(int tier) => 'support$tier';
 
-  bool _storeKit1Enabled = false;
-
-  /// 首次使用前配置（幂等）：StoreKit1 回退。必须在任何 InAppPurchase.instance 访问之前。
+  /// 首次使用前配置（幂等）：v3.2 SK2 为插件默认实现，无需任何开关调用。
+  /// 保留空操作 API 以兼容既有调用点（reward_sheet._initIap）。
   Future<void> ensureConfigured() async {
-    if (_storeKit1Enabled || !Platform.isIOS) return;
-    InAppPurchaseStoreKitPlatform.enableStoreKit1();
-    _storeKit1Enabled = true;
+    if (!Platform.isIOS) return;
+    // StoreKit2 默认启用；不调用 enableStoreKit1()（已废弃且会退回旧队列）
   }
 
   InAppPurchase get _iap => InAppPurchase.instance;

@@ -5,6 +5,7 @@ import '../theme/colors.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_feed.dart';
 import '../services/cloud_models.dart' show cloudIslandToLocal;
+import '../widgets/keyboard_dismiss.dart';
 import '../services/image_pipeline.dart';
 import '../services/media_rules.dart';
 import '../services/session_store.dart';
@@ -414,6 +415,7 @@ class _ComposerPageState extends State<ComposerPage> {
                       child: TextField(
                         controller: _textCtrl,
                         focusNode: _focusNode,
+                        onTapOutside: unfocusOnTapOutside, // 点空白收起键盘（v2.9.13）
                         onChanged: _onComposerChanged, // @ 触发检测（v2.9.9）
                         maxLines: 6,
                         minLines: 4,

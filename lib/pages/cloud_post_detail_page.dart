@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_feed.dart';
 import '../services/cloud_models.dart';
+import '../widgets/keyboard_dismiss.dart';
 import '../services/session_store.dart';
 import '../services/social_state.dart';
 import '../theme/colors.dart';
@@ -649,6 +650,7 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
             child: TextField(
               controller: _commentCtrl,
               focusNode: _commentFocus,
+              onTapOutside: unfocusOnTapOutside, // 点空白收起键盘（v2.9.13）
               style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
               onChanged: _onCommentChanged,
               decoration: InputDecoration(
@@ -732,6 +734,7 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
         title: Text(title, style: const TextStyle(color: AppColors.textPrimary, fontSize: 16)),
         content: TextField(
           controller: ctrl,
+          onTapOutside: unfocusOnTapOutside, // 点空白收起键盘（v2.9.13）
           maxLength: maxLength,
           autofocus: true,
           style: const TextStyle(color: AppColors.textPrimary),

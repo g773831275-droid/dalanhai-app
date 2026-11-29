@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/data_store_provider.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
+import '../services/dm_notify_service.dart';
 import '../services/session_store.dart';
 import '../theme/colors.dart';
 import '../data/seed_data.dart';
@@ -32,6 +33,13 @@ class _BazaarTabState extends State<BazaarTab> {
   void initState() {
     super.initState();
     _refreshUnread();
+    // v2.9.13 bug1a：私信未读改由 DmNotifyService 全局轮询广播（20s 一跳，
+    // 不再依赖本 Tab 重进刷新）；notifier 变化即时联动角标
+    DmNotifyService.instance.dmUnread.addListener(_onDmUnread);
+  }
+
+  void _onDmUnread() {
+    if (mounted) setState(() => _dmUnread = DmNotifyService.instance.dmUnread.value);
   }
 
   @override
@@ -50,6 +58,7 @@ class _BazaarTabState extends State<BazaarTab> {
   @override
   void dispose() {
     _boundStore?.removeListener(_onStoreChanged);
+    DmNotifyService.instance.dmUnread.removeListener(_onDmUnread);
     super.dispose();
   }
 
@@ -64,12 +73,9 @@ class _BazaarTabState extends State<BazaarTab> {
     }
     try {
       final counts = await _api.fetchUnreadCounts();
-      int dm = 0;
-      try {
-        final convs = await _api.fetchConversations();
-        dm = convs.fold(0, (sum, c) => sum + c.unread);
-      } on ApiException {
-        // 私信未读失败不影响 4 类角标
+      // 私信未读由 DmNotifyService 全局轮询广播（_onDmUnread），此处不再重复拉会话列表
+      if (DmNotifyService.instance.dmUnread.value != _dmUnread) {
+        _dmUnread = DmNotifyService.instance.dmUnread.value;
       }
       List<CloudGroupEntry>? groups;
       try {
@@ -79,7 +85,6 @@ class _BazaarTabState extends State<BazaarTab> {
       }
       if (!mounted) return;
       setState(() => _unread = counts);
-      setState(() => _dmUnread = dm);
       if (mounted) setState(() => _cloudGroups = groups);
     } on ApiException {
       // 未读拉取失败静默（下次 store 通知再试）

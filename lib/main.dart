@@ -1,8 +1,15 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+
 import 'app.dart';
 import 'data/data_store.dart';
 import 'services/cloud_api.dart';
 import 'services/cloud_models.dart' show kCloudIslandKeys;
+import 'services/dm_notify_service.dart';
+import 'services/iap_service.dart';
 import 'services/session_store.dart';
 
 /// v2.9.11：登录态会话边界回填打卡镜像（清残留 → 拉云端 4 岛真实值写回）。
@@ -37,6 +44,22 @@ void main() async {
   // v2.7：恢复 JWT 登录态并注入 CloudApi（此后全部请求自动带 Bearer token）
   await SessionStore.instance.restore();
 
+  // v2.9.13 bug1a：私信全局通知轮询（登录态内部自判；未登录时空转）
+  unawaited(DmNotifyService.instance.start());
+
+  // v3.2 bug2：iOS 掉单兜底 —— 全局常驻购买更新流订阅。
+  // StoreKit2 的 Transaction.updates 会在启动时重推未 finish 的历史交易；
+  // RewardSheet 打开期间由其内部订阅处理（避免双回调 UI 竞争），
+  // 关闭状态下到达的交易（掉单重启恢复/补单）走无单号验签自动补发。
+  if (Platform.isIOS) {
+    InAppPurchase.instance.purchaseStream.listen((updates) {
+      if (IapService.rewardSheetAttached) return; // 面板处理中，交回面板
+      _verifyOrphanIap(updates);
+    }, onError: (Object e) {
+      debugPrint('[iap] 全局购买流异常: $e');
+    });
+  }
+
   // 第一轮联调：冷启动校验 token 并刷新用户档案（GET /api/user/me）。
   //   成功 → 本地登录态与云端档案对齐（换设备登录自动同步）；
   //   401 / 网络失败 → 静默清理或保持现状，不打断启动。
@@ -68,4 +91,35 @@ void main() async {
   }
 
   runApp(GrandBlueApp(store: store));
+}
+
+/// iOS 掉单兜底（RewardSheet 关闭状态下到达的交易）：
+/// 无单号验签 → 后端自动定位最近一笔同商品 UNPAID 单补发 → finish 交易。
+/// 验签失败不 finish（交易保持未完成，重启后 Transaction.updates 继续重推）。
+Future<void> _verifyOrphanIap(List<PurchaseDetails> updates) async {
+  for (final purchase in updates) {
+    if (purchase.status != PurchaseStatus.purchased &&
+        purchase.status != PurchaseStatus.restored) {
+      // 错误/取消等无需补单：完成交易避免反复投递
+      try {
+        await InAppPurchase.instance.completePurchase(purchase);
+      } catch (_) {}
+      continue;
+    }
+    // v3.2 SK2：serverVerificationData = signedTransaction JWS
+    final payload = purchase.verificationData.serverVerificationData;
+    if (payload.isEmpty) {
+      try {
+        await InAppPurchase.instance.completePurchase(purchase);
+      } catch (_) {}
+      continue;
+    }
+    try {
+      await CloudApi.instance.verifyAppleIapReceipt(signedTransaction: payload);
+      await InAppPurchase.instance.completePurchase(purchase);
+      debugPrint('[iap] 掉单补发成功（无单号模式）');
+    } catch (e) {
+      debugPrint('[iap] 掉单补发验签未通过（保持未完成）: $e');
+    }
+  }
 }

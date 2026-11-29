@@ -788,13 +788,20 @@ class CloudApi {
     return PayOrderResult.fromJson(data);
   }
 
-  /// Apple IAP 收据验签（POST /api/pay/apple/verify，仅 iOS 调用）
+  /// Apple IAP 验签（POST /api/pay/apple/verify，仅 iOS 调用）
+  /// v3.2 StoreKit2：传 [signedTransaction]（JWS 串）→ 后端本地验签；
+  /// [receipt] 保留兼容（经典 verifyReceipt 路径）。
   /// [outTradeNo] 正常购买传（强校验归属）；恢复购买/补单场景省略（后端按
   /// 该用户最近一笔同商品 UNPAID IAP 单定位）。返回订单状态（PAID）。
-  Future<String> verifyAppleIapReceipt({String? outTradeNo, required String receipt}) async {
+  Future<String> verifyAppleIapReceipt({
+    String? outTradeNo,
+    String? receipt,
+    String? signedTransaction,
+  }) async {
     final data = await _request('POST', '/api/pay/apple/verify', body: <String, dynamic>{
       ?outTradeNo: outTradeNo,
-      'receipt': receipt,
+      ?receipt: receipt,
+      ?signedTransaction: signedTransaction,
     }) as Map<String, dynamic>;
     return (data['status'] as String?) ?? 'PAID';
   }
@@ -1049,10 +1056,20 @@ class CloudApi {
   }
 
   /// 会话消息（GET /api/user/dm/:peerUid/messages；打开即置对方消息已读）
-  Future<List<CloudDmMessage>> fetchDmMessages(int peerUid) async {
-    final data = await _request('GET', '/api/user/dm/$peerUid/messages') as Map<String, dynamic>;
-    final list = (data['list'] as List<dynamic>?) ?? const [];
-    return list.map((j) => CloudDmMessage.fromJson(j as Map<String, dynamic>)).toList();
+  /// v2.9.13 bug1b 分页：before=游标（拉更早历史），limit=页大小（默认 200）
+  Future<CloudDmMessagePage> fetchDmMessages(int peerUid, {int? before, int limit = 200}) async {
+    final data = await _request(
+      'GET',
+      '/api/user/dm/$peerUid/messages'
+      '${before != null && before > 0 ? '?before=$before&limit=$limit' : '?limit=$limit'}',
+    ) as Map<String, dynamic>;
+    return CloudDmMessagePage.fromJson(data);
+  }
+
+  /// v2.9.13 bug1a：全局 DM 未读聚合（GET /api/user/dm/unread）
+  Future<CloudDmUnread> fetchDmUnread() async {
+    final data = await _request('GET', '/api/user/dm/unread') as Map<String, dynamic>;
+    return CloudDmUnread.fromJson(data);
   }
 
   /// 发送私信（POST /api/user/dm）

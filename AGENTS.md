@@ -242,6 +242,8 @@ dalanhai-app/
 | **2026-11-19 凌晨（Green 审核 404 修复，仅后端 2 文件）** | ①`moderateImage` 送审 imageUrl：`ugcSignedUrl(600)` → **ESA 无签名直链** `https://img.idalanhai.com/<key>`（规避国内 Green 节点跨境下载香港 OSS 404）②`imageModerationPlus` 重试循环（1+2 次尝试、单次 `IMAGE_TIMEOUT_MS=12s` 可 env 调、间隔 500ms）+ `cipRpc` 支持 `opts.timeoutMs`；③兜底 fail-closed 不变。生产实战：uid23 发图帖重试第 3 次成功入库（前 2 次 ESA 偶发 404 被兜住），composer-post 回调 + feed 展示 ✓；敏感词文本帖 403 拦截链路 ✓。遗留观察：Green 经 ESA 下载仍偶发 404（重试兜住，若持续 3/3 失败再评估 Green 切香港 region / OSS 迁国内） |
 | **2026-11-19 凌晨二（多图 429 + 预上传 + 审核文案 + 上传失败日志）** | ①risk.js 图片配额默认 5→20（**.env 残留 5 覆盖代码 —— 部署遗漏实锤**）+ postsLimiter 独立计数器 10/min/IP ②composer 预上传串行泵 + 发布按钮上传就绪才启用 ③带图帖 loading 文案「图片审核加载中，请耐心等待」④ImageUploadFailure 结构化分类日志（实机命中 network/risk_limit，响应形态实锤 file_validate=「不支持的图片格式」、sign 形态 RequestTimeTooSkewed）；probe 帖已清理（DELETE `/api/posts/:postId` **复数路径**，单数 `/api/post/:id` 是 404） |
 | **2026-11-21 下午（支付宝支付后端模块全链路验收闭环 ✅，详见 §13）** | grandblue-server 新增支付模块（src/alipay.js + orders 表 + 三接口）：预下单 RSA2 签名 / 异步 notify 验签（字节级，剔 GBK 转码坑）/ 幂等防重发货 / 定时查单兜底（5min 扫描 + 30min 自动关单）；**0.01 元真实订单全链路生产验收通过**（scheme 二维码扫码付款 → 真实 notify → PAID，交易号 2026112123001470161403747523，0 验签报错）；密钥三件套已配好入服务器 .env（AppId 2021007121620744，应用公钥/支付宝公钥均已验证生效），**平台配置与密钥不再动**；Flutter 端支付页面待开发（对接契约见 §13，入口计划放开服公告） |
+| **2026-11-28 冲刺（v2.9.13 私信全链路上线生产 + deploy-1128.sh 一键部署）** | ①**双账号 DM 全链路 Pixel7 验收通过**（通知即时/未读角标/历史聚合/分页/掉单兜底轮询，见 §11.5）；②**生产部署脚本化** `dalanhai-deploy/grandblue-deploy-1128/deploy-1128.sh`：备份→scp 覆盖→pm2 restart→4 项验收（unread 401/登录 {total,last}/老接口回归/JWS 400 拒绝）→失败自动回滚，验收 7/7（备份锚点 index.js.bak.20261128-230607）；**⚠️ 部署文档过期信息实锤：生产 pm2 进程名=grandblue、目录=/opt/grandblue、端口=8080（文档里 ugc-api/ugc-backend 均不存在）**；③安全组出口 IP 白名单临时规则流程跑通（部署时放行 112.10.221.95/32，验收后删除） |
+| **2026-11-29 冲刺（群聊实时资料 + 昵称兜底 + 时间格式 + 文案删除 + 键盘收起，后端 3 次生产部署全过验收）** | ①**群聊头像/昵称快照型 bug 修复**（根因 A 快照：group_msg 落库冗余 sender_name/avatar、groupMsgJSON 返快照）→ groupProfileResolver 每请求缓存 Map + senderUid 实时读 users（快照列保留仅审计，旧消息零迁移渲染即实时；closed 落库匿名值自然兼容）；②**昵称兜底「船员」→「船长+uid」**：后端 4 接口源头兜底（groupMsgJSON/DM peer/通知 actorNickname/profile，trim 空判）+ 前端 7 处 `?? '船员'` 改船长+id（CloudGroupMessage fromJson 空串也兜；authorJSON 不动——前端已有船长N 拼接约定）；③**私信时间格式**：先当天/跨天分支（HH:mm / MM-dd HH:mm）→ 产品要求**统一 yyyy-MM-dd HH:mm**；服务端时间戳核对 = dm_messages/group_msg.created_at 均 Unix 毫秒（UTC 绝对时间），fromMillisecondsSinceEpoch 即 toLocal 语义无时区陷阱；Pixel7 时区对照验收（UTC 显示 2026-11-28 18:26 ↔ 切 Asia/Shanghai 同消息变 2026-11-29 02:26，+8h toLocal 生效）；④**支持者徽章感谢信页删退款提示**（iOS 端由 App Store 购买…整句删除 + 连带删 dart:io Platform import 与 isAndroid getter 防 unused_import）⑤**键盘点空白收不起 bug**（四场景全修）：新增 lib/widgets/keyboard_dismiss.dart 统一回调 unfocusOnTapOutside（**unfocus + TextInput.hide 双保险**——composer 自定义 focusNode 出现「焦点已清但 IME 残留」）+ 5 处 TextField 挂 onTapOutside（composer 正文/post_detail 评论框+_askText 弹窗/group_page/dm_chat_page）；生产部署三次（bak.20261129-004202/020400/183332/193015），每次验收 7/7；**后端生产实测确认 bug1 生效：uid27（空昵称）群消息渲染「船长27」、closed uid12 渲染「已注销用户」不被覆盖** |
 
 ### 🟡 待用户操作（按优先级）
 
@@ -586,6 +588,17 @@ Flutter 新模板只在 debug/profile manifest 给 INTERNET 权限——release 
 2. **已采用的修复**：直接注释 pub cache 文件 `D:\FlutterCache\PubCache\hosted\pub.flutter-io.cn\tobias-5.3.4\android\consumer-proguard-rules.txt` 里的全局指令（keep 类规则保留）。⚠️ **`flutter pub cache repair` / 删 cache 重装后该文件回退、构建再挂** —— 报错时回来重新注释即可
 3. **无效方案勿再试**：根 build.gradle.kts 里 `afterEvaluate` 清空 tobias 的 `consumerProguardFiles`（AGP 9 在 task 创建时锁定 inputs，DSL 改动不生效）。支付宝 SDK keep 规则已放 `android/app/proguard-rules.pro`（当前 release 未开 minify 无实际作用，开 R8 时兜底）
 4. **版本升级注意**：tobias 6.0.0 修复面未知但要求 Dart ≥3.13（本项目 3.12.2 装不上）；升级 Flutter/AGP 时同步验证 tobias 构建兼容
+
+### 🚨 adb 自动化 E2E 大坑合集（2026-11-28/29 实锤，自测前必读）
+
+1. **`adb shell input text` 会被拼音 IME 拦截转换**：英文串 `msg` → 上屏成「面试官」（拼音候选），横杠变全角长划线——E2E 输入内容**只用纯数字**（如 777777）或走 API 直发再刷新验证。
+2. **`--dart-define` 没生效 = App 静默连生产**：构建后必须验证 feed 来源——`logcat | grep feed-refresh`：`n=3 first=302`=本地测试库 / `n=6 first=189`=生产。误连生产时本地 JWT 打生产 401 → **SessionStore 清 token** → 群聊 401 降级 seed 渲染，极易误判为 bug。
+3. **release 包不可 `run-as`**（package not debuggable）——云端 token 注入（shared_prefs XML 重写 push）必须用 debug 包；debug→release 覆盖装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`（签名不同）需先 uninstall。
+4. **键盘弹出后页面下半屏全被键盘覆盖**：adb 点「空白」坐标若落在键盘区，事件根本到不了 Flutter → onTapOutside「不触发」假象（composer 页尤其明显，键盘占 ~60% 屏幕）。点键盘上方区域（如顶部 SafeArea）才有效。
+5. **底部 Tab 真实坐标以 uiautomator dump / 当帧截图实测为准**（本机 Pixel7：闹市 (756,2244)、发布 (540,2244)、船长 (972,2244)）；uiautomator dump 对 Flutter 树的 text 节点时灵时不灵，**截图直接量坐标最可靠**；y=2300 会落到手势条被系统吃掉。
+6. **本地测试库密码 hash 会被后续流程覆盖**（登录失败先 `bcrypt.compareSync` 核对再重置）；**生产 uid24/25 密码已改为 666666**（uid23 仍 666666）。
+7. **模拟器默认时区 UTC**（状态栏 12h 制 `6:26 PM`=18:26）；切换 `adb shell cmd alarm set-timezone Asia/Shanghai`，切完杀进程重进 App 才生效于 Flutter。
+8. **生产部署脚本**：`dalanhai-deploy/grandblue-deploy-1128/deploy-1128.sh`（备份→覆盖→pm2 restart grandblue→验收 7/7→失败自动回滚），生产进程名 grandblue / 目录 /opt/grandblue / 端口 8080（部署文档 ugc-api 为过期信息）。SSH 密钥直连需安全组放行本机出口 IP（临时规则，用完删）。
 
 ---
 

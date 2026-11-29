@@ -846,6 +846,58 @@ class CloudDmMessage {
   final bool mine;
 }
 
+/// v2.9.13 bug1a：全局 DM 未读聚合（GET /api/user/dm/unread）
+class CloudDmUnread {
+  const CloudDmUnread({required this.total, this.last});
+
+  factory CloudDmUnread.fromJson(Map<String, dynamic> j) => CloudDmUnread(
+        total: (j['total'] as num?)?.toInt() ?? 0,
+        last: j['last'] == null
+            ? null
+            : CloudDmUnreadLast.fromJson(j['last'] as Map<String, dynamic>),
+      );
+
+  final int total;
+  final CloudDmUnreadLast? last;
+}
+
+/// 最新一条未读（本地通知展示用）
+class CloudDmUnreadLast {
+  const CloudDmUnreadLast({
+    required this.peerId,
+    this.peerNickname,
+    required this.content,
+    required this.msgId,
+  });
+
+  factory CloudDmUnreadLast.fromJson(Map<String, dynamic> j) => CloudDmUnreadLast(
+        peerId: (j['peerId'] as num?)?.toInt() ?? 0,
+        peerNickname: j['peerNickname'] as String?,
+        content: (j['content'] as String?) ?? '',
+        msgId: (j['msgId'] as num?)?.toInt() ?? 0,
+      );
+
+  final int peerId;
+  final String? peerNickname;
+  final String content;
+  final int msgId;
+}
+
+/// 会话消息分页结果（v2.9.13 bug1b：hasMore 标记是否还有更早历史）
+class CloudDmMessagePage {
+  const CloudDmMessagePage({required this.list, required this.hasMore});
+
+  factory CloudDmMessagePage.fromJson(Map<String, dynamic> j) => CloudDmMessagePage(
+        list: ((j['list'] as List<dynamic>?) ?? const [])
+            .map((e) => CloudDmMessage.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        hasMore: (j['hasMore'] as bool?) ?? false,
+      );
+
+  final List<CloudDmMessage> list;
+  final bool hasMore;
+}
+
 // ════════════════════════════════════════════════════════════
 // v2.9.10 群聊（6 个固定内置群，island / tavern）
 // ════════════════════════════════════════════════════════════
@@ -928,16 +980,21 @@ class CloudGroupMessage {
     required this.createdAt,
   });
 
-  factory CloudGroupMessage.fromJson(Map<String, dynamic> j) => CloudGroupMessage(
-        msgId: (j['msgId'] as num).toInt(),
-        groupId: (j['groupId'] as String?) ?? '',
-        senderUid: (j['senderUid'] as num?)?.toInt() ?? 0,
-        senderName: (j['senderName'] as String?) ?? '船员',
-        senderAvatar: j['senderAvatar'] as String?,
-        senderClosed: (j['senderClosed'] as bool?) ?? false,
-        content: (j['content'] as String?) ?? '',
-        createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
-      );
+  factory CloudGroupMessage.fromJson(Map<String, dynamic> j) {
+    final uid = (j['senderUid'] as num?)?.toInt() ?? 0;
+    final name = (j['senderName'] as String?) ?? '';
+    return CloudGroupMessage(
+      msgId: (j['msgId'] as num).toInt(),
+      groupId: (j['groupId'] as String?) ?? '',
+      senderUid: uid,
+      // v2.9.13 bug1：昵称空兜底「船长+uid」（后端已兜底，此处保底；空串也兜）
+      senderName: name.trim().isNotEmpty ? name : '船长$uid',
+      senderAvatar: j['senderAvatar'] as String?,
+      senderClosed: (j['senderClosed'] as bool?) ?? false,
+      content: (j['content'] as String?) ?? '',
+      createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
 
   final int msgId;
   final String groupId;

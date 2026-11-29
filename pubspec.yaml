@@ -71,10 +71,14 @@ dependencies:
   tobias: ^5.3.4
 
   # 苹果 IAP 内购（仅 iOS 调用，Android 不走此链路；flutter.dev 官方插件。
-  # iOS 用 StoreKit1 回退模式，localVerificationData=base64 收据 → 后端 verifyReceipt 验签）
+  # v3.2 已迁移 StoreKit2（0.4.17 默认启用，_useStoreKit2=true）：
+  # verificationData.serverVerificationData = signedTransaction JWS → 后端本地验签）
   in_app_purchase: ^3.3.1
-  # in_app_purchase iOS 平台实现（iap_service 直接 import 以调用 enableStoreKit1）
+  # in_app_purchase iOS 平台实现（StoreKit2 为默认实现，无需 enableStoreKit1 回退）
   in_app_purchase_storekit: ^0.4.17
+
+  # v2.9.13 bug1a：私信本地通知（前台横幅/后台通知；Android 13+ 需运行时权限）
+  flutter_local_notifications: ^19.0.0
 
 # ── 插件构建配置 ─────────────────────────────────────────
 # tobias 5.3.4 iOS podspec 硬校验：pod install 时必须提供 url_scheme

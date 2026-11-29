@@ -95,15 +95,15 @@ class _NotificationListPageState extends State<NotificationListPage> {
     switch (widget.type) {
       case 'like_post':
       case 'like_comment':
-        final names = actors.take(2).map((x) => x.actorNickname ?? '船员${x.actorId}').toList();
+        final names = actors.take(2).map((x) => x.actorNickname ?? '船长${x.actorId}').toList();
         final head = n <= 2 ? names.join('、') : '${names.join('、')}等$n人';
         final action =
             widget.type == 'like_post' ? '点赞了你的航海日志' : '点赞了你的评论';
         return (head, action);
       case 'reply':
-        return (actors.first.actorNickname ?? '船员', '回复了你的评论');
+        return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '回复了你的评论');
       default:
-        return (actors.first.actorNickname ?? '船员', '在评论中提到了你');
+        return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '在评论中提到了你');
     }
   }
 
@@ -233,7 +233,7 @@ class _NotificationListPageState extends State<NotificationListPage> {
                   alignment: Alignment.center,
                   child: UserAvatar(
                     avatar: first.actorAvatar,
-                    fallbackText: first.actorNickname ?? '船员',
+                    fallbackText: first.actorNickname ?? '船长${first.actorId}',
                     size: 42,
                     fontSize: 16,
                   ),

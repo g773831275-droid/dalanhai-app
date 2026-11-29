@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
+import '../widgets/keyboard_dismiss.dart';
 import '../services/social_state.dart';
 import '../pages/user_profile_page.dart';
 import '../theme/colors.dart';
@@ -347,6 +348,7 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                         ),
                         child: TextField(
                           controller: _inputCtrl,
+                          onTapOutside: unfocusOnTapOutside, // 点空白收起键盘（v2.9.13）
                           onChanged: (t) => setState(() => _canSend = t.trim().isNotEmpty),
                           style: const TextStyle(color: AppColors.textPrimary, fontSize: 14),
                           decoration: const InputDecoration(

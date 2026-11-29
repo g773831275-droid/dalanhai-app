@@ -476,7 +476,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
                 MaterialPageRoute(
                   builder: (_) => DmChatPage(
                     peerId: p.uid,
-                    peerNickname: p.nickname ?? '船员',
+                    peerNickname: p.nickname ?? '船长${p.uid}',
                   ),
                 ),
               ),

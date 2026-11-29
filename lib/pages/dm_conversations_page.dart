@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/cloud_api.dart';
@@ -8,6 +10,7 @@ import '../widgets/user_avatar.dart';
 import 'dm_chat_page.dart';
 
 /// 私信会话列表页（v2.9.9 消息中心-私信入口）
+/// v2.9.13 bug1a：页内 15s 轮询未读/最后一条（接收方实时看到新消息角标）
 /// 会话条目：对方头像 + 昵称 + 最后一条消息 + 时间 + 未读角标
 class DmConversationsPage extends StatefulWidget {
   const DmConversationsPage({super.key, this.onChanged});
@@ -19,20 +22,51 @@ class DmConversationsPage extends StatefulWidget {
   State<DmConversationsPage> createState() => _DmConversationsPageState();
 }
 
-class _DmConversationsPageState extends State<DmConversationsPage> {
+class _DmConversationsPageState extends State<DmConversationsPage>
+    with WidgetsBindingObserver {
   final CloudApi _api = CloudApi.instance;
   List<CloudConversation> _list = [];
   bool _loading = true;
   int _totalUnread = 0;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _reload();
+    _startPoll();
   }
 
-  Future<void> _reload() async {
-    setState(() => _loading = true);
+  // 生命周期感知：后台停轮询，回前台立即刷新
+  void _startPoll() {
+    _poll ??= Timer.periodic(const Duration(seconds: 15), (_) => _reload(silent: true));
+  }
+
+  void _stopPoll() {
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _reload(silent: true);
+      _startPoll();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _stopPoll();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _reload({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
     try {
       final list = await _api.fetchConversations();
       if (!mounted) return;
@@ -45,7 +79,7 @@ class _DmConversationsPageState extends State<DmConversationsPage> {
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showAlertToast(context, e.message);
+      if (!silent) showAlertToast(context, e.message);
     }
   }
 
@@ -61,7 +95,7 @@ class _DmConversationsPageState extends State<DmConversationsPage> {
 
   Future<void> _openChat(CloudConversation c) async {
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => DmChatPage(peerId: c.peerId, peerNickname: c.peerNickname ?? '船员'),
+      builder: (_) => DmChatPage(peerId: c.peerId, peerNickname: c.peerNickname ?? '船长${c.peerId}'),
     ));
     _reload(); // 回来刷新未读/最后一条
   }
@@ -98,7 +132,7 @@ class _DmConversationsPageState extends State<DmConversationsPage> {
   }
 
   Widget _buildEntry(CloudConversation c) {
-    final name = c.peerNickname ?? '船员${c.peerId}';
+    final name = c.peerNickname ?? '船长${c.peerId}';
     return InkWell(
       onTap: () => _openChat(c),
       child: Padding(

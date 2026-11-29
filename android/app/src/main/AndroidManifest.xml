@@ -3,6 +3,8 @@
          （Flutter 新模板默认只在 debug/profile manifest 给 INTERNET，缺失会导致
           正式包完全无法联网 —— 上架前必须项） -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- v2.9.13 bug1a：私信本地通知（Android 13+ 运行时请求，低版本自动授予） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="大蓝海"
         android:name="${applicationName}"

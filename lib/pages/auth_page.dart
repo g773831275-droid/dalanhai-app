@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
 import '../theme/typography.dart';
@@ -6,7 +7,7 @@ import '../data/data_store_provider.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart' show kCloudIslandKeys;
 import '../app.dart' show appTabIndex;
-import '../widgets/eula_dialog.dart';
+import '../widgets/agreement_page.dart';
 import 'forgot_password_page.dart';
 
 class AuthPage extends StatefulWidget {
@@ -24,6 +25,10 @@ class _AuthPageState extends State<AuthPage> {
   String _mode = 'phone'; // phone / email / password
   int _countdown = 0;
   String? _lastCode; // 邮箱模式：本地开发验证码回显
+
+  // 协议链接手势（TextSpan recognizer：命中按文本位置判定，WidgetSpan+GestureDetector 命中框会错位）
+  final TapGestureRecognizer _eulaLinkRec = TapGestureRecognizer();
+  final TapGestureRecognizer _privacyLinkRec = TapGestureRecognizer();
 
   bool _busy = false; // 发码/登录请求进行中（防重复提交）
   bool _eulaAccepted = false; // EULA 勾选（未勾选禁止发码/登录）
@@ -50,10 +55,20 @@ class _AuthPageState extends State<AuthPage> {
     }
   }
 
-  /// EULA 勾选闸门：登录、注册流程必须先同意《航海守则》
+  /// EULA 勾选闸门：唯一同意入口 = 登录页勾选框（华为合规）
+  /// 未勾选拦截发码/登录；Toast 文字白色（对比 ocean 背景更清晰）
   bool _checkEula() {
     if (_eulaAccepted) return true;
-    _toast('请先阅读并勾选同意《航海守则》');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.ocean,
+        content: const Text(
+          '请先阅读并勾选同意《航海守则》和《隐私政策》',
+          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+        ),
+      ),
+    );
     return false;
   }
 
@@ -281,6 +296,8 @@ class _AuthPageState extends State<AuthPage> {
 
   @override
   void dispose() {
+    _eulaLinkRec.dispose();
+    _privacyLinkRec.dispose();
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
     _codeCtrl.dispose();
@@ -326,22 +343,20 @@ class _AuthPageState extends State<AuthPage> {
                       Expanded(
                         child: Text.rich(
                           TextSpan(
-                            text: '我已阅读并同意 ',
+                            text: '我已阅读',
                             style: const TextStyle(color: AppColors.textTertiary, fontSize: 12),
                             children: [
-                              WidgetSpan(
-                                child: GestureDetector(
-                                  // 弹窗「同意并继续」→ 自动勾选；「不同意」/关闭 → 保持原状态不改动
-                                  onTap: () async {
-                                    final agreed = await EulaDialog.show(context);
-                                    if (!mounted || !agreed) return;
-                                    setState(() => _eulaAccepted = true);
-                                  },
-                                  child: const Text(
-                                    '《航海守则》',
-                                    style: TextStyle(color: AppColors.gold, fontSize: 12, decoration: TextDecoration.underline),
-                                  ),
-                                ),
+                              // 纯展示详情页（仅浏览全文，无同意/拒绝按钮），返回箭头回登录页
+                              TextSpan(
+                                text: '《航海守则》',
+                                style: const TextStyle(color: AppColors.gold, fontSize: 12, decoration: TextDecoration.underline),
+                                recognizer: _eulaLinkRec..onTap = () => AgreementPage.show(context, privacy: false),
+                              ),
+                              const TextSpan(text: '和'),
+                              TextSpan(
+                                text: '《隐私政策》',
+                                style: const TextStyle(color: AppColors.gold, fontSize: 12, decoration: TextDecoration.underline),
+                                recognizer: _privacyLinkRec..onTap = () => AgreementPage.show(context, privacy: true),
                               ),
                               const TextSpan(text: '，未勾选将无法获取验证码和登录'),
                             ],

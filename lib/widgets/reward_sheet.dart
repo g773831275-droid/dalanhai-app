@@ -83,12 +83,14 @@ class _RewardSheetState extends State<RewardSheet> {
   void initState() {
     super.initState();
     if (Platform.isIOS) {
+      IapService.rewardSheetAttached = true; // main.dart 全局订阅让位（防双回调）
       _initIap();
     }
   }
 
-  /// iOS：先 StoreKit1 回退配置，再订阅购买更新流。
-  /// 未完成（未 complete）的历史交易会在订阅后自动重新投递 → 承接恢复购买/补单。
+  /// iOS：v3.2 迁移 StoreKit2（插件 0.4.17 默认启用，无需 StoreKit1 回退）。
+  /// 未完成（未 finish）的历史交易由 Transaction.updates 在订阅后重新投递
+  /// → 承接恢复购买/补单/掉单重启恢复。
   Future<void> _initIap() async {
     await IapService.instance.ensureConfigured();
     _iapSub = IapService.instance.purchaseStream.listen(
@@ -101,6 +103,9 @@ class _RewardSheetState extends State<RewardSheet> {
   void dispose() {
     _pollTimer?.cancel();
     _iapSub?.cancel();
+    if (Platform.isIOS) {
+      IapService.rewardSheetAttached = false; // 关闭后掉单兜底交回全局订阅
+    }
     super.dispose();
   }
 
@@ -245,10 +250,12 @@ class _RewardSheetState extends State<RewardSheet> {
   }
 
   /// 收据上传后端验签 → PAID → completePurchase + 成功流程
+  /// v3.2 StoreKit2：verificationData.serverVerificationData = signedTransaction JWS
+  /// （localVerificationData 在 SK2 下是纯 JSON 串，不可用于验签）
   Future<void> _verifyApplePurchase(PurchaseDetails purchase) async {
-    final receipt = purchase.verificationData.localVerificationData;
-    if (receipt.isEmpty) {
-      // 无收据无法验签：完成交易避免反复投递
+    final signedTransaction = purchase.verificationData.serverVerificationData;
+    if (signedTransaction.isEmpty) {
+      // 无 JWS 无法验签：完成交易避免反复投递
       await IapService.instance.complete(purchase);
       if (!mounted) return;
       setState(() {
@@ -261,7 +268,7 @@ class _RewardSheetState extends State<RewardSheet> {
     try {
       await CloudApi.instance.verifyAppleIapReceipt(
         outTradeNo: _pendingAppleOrderNo,
-        receipt: receipt,
+        signedTransaction: signedTransaction,
       );
       // 验签通过（订单已 PAID）：完成交易 + 成功流程
       await IapService.instance.complete(purchase);
@@ -272,8 +279,8 @@ class _RewardSheetState extends State<RewardSheet> {
       _showSupportThanksToast(context);
     } catch (e) {
       debugPrint('[reward] IAP 验签未通过: $e');
-      // 验签失败不 complete：交易保持未完成，后端补单轮询会用留档 receipt
-      // 重试验签，面板重开订阅后该交易也会自动重推补发。文案不误导成功。
+      // 验签失败不 finish：SK2 交易保持未完成，Transaction.updates 在重启/
+      // 面板重开时重推；后端补单轮询用留档 JWS 本地重验。文案不误导成功。
       if (!mounted) return;
       setState(() {
         _submitting = false;

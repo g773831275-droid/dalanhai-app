@@ -1,5 +1,3 @@
-import 'dart:io' show Platform;
-
 import 'package:flutter/material.dart';
 
 import '../services/cloud_models.dart';
@@ -14,9 +12,6 @@ class SupporterLetterPage extends StatelessWidget {
 
   /// 视图归属：true=本人（展示累计支持）/ false=他人（隐藏累计金额——后端本就不下发，双保险）
   final bool isSelf;
-
-  /// iOS 退款提示仅 iOS 渲染（安卓不显示）；IAP 未接入期同样按平台分支预留
-  bool get isAndroid => Platform.isAndroid;
 
   @override
   Widget build(BuildContext context) {
@@ -108,14 +103,6 @@ class SupporterLetterPage extends StatelessWidget {
               '此徽章为纯纪念装饰，不附带任何特权或权益',
               style: TextStyle(color: AppColors.textHint, fontSize: 11),
             ),
-            // iOS 专属：Apple 退款提示（安卓不渲染此行；IAP 接入后由系统弹窗兜底）
-            if (!isAndroid) ...[
-              const SizedBox(height: 6),
-              const Text(
-                'iOS 端购买经由 App Store 完成，退款事宜请通过 Apple 官方渠道申请',
-                style: TextStyle(color: AppColors.textHint, fontSize: 11),
-              ),
-            ],
           ],
         ),
       ),
