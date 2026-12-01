@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 import 'theme/colors.dart';
 import 'theme/theme.dart';
+import 'services/version_gate.dart';
 import 'data/data_store_provider.dart';
 import 'widgets/bottom_nav.dart';
 import 'tabs/islands_tab.dart';
@@ -38,6 +40,7 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
   void initState() {
     super.initState();
     appTabIndex.addListener(_onAppTabIndexChanged);
+    _checkForceUpdate(); // v2.9.13：启动远程版本检查（fail-open，命中弹不可关闭更新框）
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
@@ -58,6 +61,51 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
     if (mounted && appTabIndex.value != _tabIndex) {
       setState(() => _tabIndex = appTabIndex.value);
     }
+  }
+
+  /// v2.9.13：启动远程版本检查。
+  /// VersionGate.fail-open（断网/解析失败放行）；命中 minSupportedVersionCode
+  /// 弹不可关闭强制更新框（barrierDismissible=false + PopScope 拦返回键），
+  /// 「立即更新」按平台分流外部打开（iOS=App Store / Android=官网下载页）。
+  Future<void> _checkForceUpdate() async {
+    final String? url = await VersionGate.checkForceUpdate();
+    if (!mounted || url == null) return;
+    _showForceUpdateDialog(url);
+  }
+
+  /// 同步弹窗（无 async gap）：navigatorKey 的 context 与 State.mounted 无关，
+  /// 不触发 use_build_context_synchronously。
+  void _showForceUpdateDialog(String url) {
+    final BuildContext? navCtx = appNavigatorKey.currentContext;
+    if (navCtx == null) return;
+    showDialog<void>(
+      context: navCtx,
+      barrierDismissible: false, // 点空白不消失
+      builder: (BuildContext dialogCtx) => PopScope(
+        canPop: false, // Android 返回键也不放行
+        child: AlertDialog(
+          backgroundColor: AppColors.deep,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('发现新版本',
+              style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700)),
+          content: const Text(
+              '当前版本已停止支持，请更新到最新版本后继续使用大蓝海。',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+          actions: [
+            TextButton(
+              onPressed: () => launchUrl(Uri.parse(url),
+                  mode: LaunchMode.externalApplication),
+              style: TextButton.styleFrom(foregroundColor: AppColors.gold),
+              child: const Text('立即更新',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   final _pages = const [

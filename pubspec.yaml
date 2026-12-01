@@ -43,6 +43,7 @@ dependencies:
   cupertino_icons: ^1.0.8
 
   # 本地持久化（对应 H5 localStorage）
+  package_info_plus: ^8.3.0
   shared_preferences: ^2.3.2
 
   # 图片选择（发帖/头像）
