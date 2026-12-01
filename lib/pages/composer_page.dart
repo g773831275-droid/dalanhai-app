@@ -404,7 +404,7 @@ class _ComposerPageState extends State<ComposerPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 文本输入（v2.9.2：上限 200→800 字符，对标 X）
+                    // 文本输入（v2.9.2：上限 200→800 字符，对标 X；v2.9.13：800→1500，前后端同口径）
                     Container(
                       decoration: BoxDecoration(
                         color: const Color(0x59000000), // rgba(0,0,0,.35)
@@ -419,10 +419,10 @@ class _ComposerPageState extends State<ComposerPage> {
                         onChanged: _onComposerChanged, // @ 触发检测（v2.9.9）
                         maxLines: 6,
                         minLines: 4,
-                        maxLength: 800,
+                        maxLength: 1500,
                         style: const TextStyle(color: AppColors.textPrimary, fontSize: 14, height: 1.6),
                         decoration: const InputDecoration(
-                          hintText: '分享今天的坚持与状态（最多800字）',
+                          hintText: '分享今天的坚持与状态（最多1500字）',
                           hintStyle: TextStyle(color: AppColors.textHint),
                           border: InputBorder.none,
                           contentPadding: EdgeInsets.all(12),
