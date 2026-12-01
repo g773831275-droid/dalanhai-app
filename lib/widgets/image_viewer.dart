@@ -97,7 +97,7 @@ class PostImageGrid extends StatelessWidget {
 }
 
 /// 缩略图（点击进预览器）：FutureBuilder 签名 URL + 失败占位 + 渐入
-class SignedImageThumb extends StatelessWidget {
+class SignedImageThumb extends StatefulWidget {
   const SignedImageThumb({
     super.key,
     required this.postId,
@@ -110,11 +110,38 @@ class SignedImageThumb extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<SignedImageThumb> createState() => _SignedImageThumbState();
+}
+
+/// v2.9.13 修复：FutureBuilder 的 future 必须稳定——此前在 build 里每次新建
+/// Future 实例，父级任意 setState（如评论区逐字输入刷新发送按钮）都会让
+/// FutureBuilder 回退 waiting 态，图片闪成占位符再重现（每键一次闪一次）。
+/// 改 StatefulWidget 在 initState/didUpdateWidget 持有同一 Future，
+/// postId/index 未变时 rebuild 复用既有 Future，不再闪烁。
+class _SignedImageThumbState extends State<SignedImageThumb> {
+  late Future<String?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = MediaSignCache.instance.urlFor(widget.postId, index: widget.index);
+  }
+
+  @override
+  void didUpdateWidget(covariant SignedImageThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.postId != widget.postId || oldWidget.index != widget.index) {
+      _future = MediaSignCache.instance.urlFor(widget.postId, index: widget.index);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final VoidCallback onTap = widget.onTap;
     return GestureDetector(
       onTap: onTap,
       child: FutureBuilder<String?>(
-        future: MediaSignCache.instance.urlFor(postId, index: index),
+        future: _future,
         builder: (context, snap) {
           if (snap.connectionState != ConnectionState.done) {
             return const _ViewerPlaceholder(icon: Icons.hourglass_empty);
