@@ -18,6 +18,7 @@ workflows:
     integrations:
       app_store_connect: 大蓝海
     environment:
+      xcode: 26.5
       vars:
         BUNDLE_ID: com.kaitengguan.dalanhai
       ios_signing:
