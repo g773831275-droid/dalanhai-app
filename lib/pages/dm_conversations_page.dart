@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'user_profile_page.dart';
+
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../theme/colors.dart';
@@ -139,7 +141,18 @@ class _DmConversationsPageState extends State<DmConversationsPage>
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
         child: Row(
           children: [
-            UserAvatar(avatar: c.peerAvatar, fallbackText: name, size: 42, fontSize: 16),
+            // v2.9.13：点头像进对方主页（与聊天页头像同款跳转）；内层 InkWell 命中优先，
+            // 整项进聊天的行为不变；peerId 缺失（0）时静默不响应
+            InkWell(
+              onTap: () {
+                if (c.peerId <= 0) return;
+                Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => UserProfilePage(uid: c.peerId)));
+              },
+              customBorder: const CircleBorder(),
+              child: UserAvatar(
+                  avatar: c.peerAvatar, fallbackText: name, size: 42, fontSize: 16),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
