@@ -1183,3 +1183,4 @@ curl -X POST http://127.0.0.1:3000/api/login \
 **不申报**（当前不收集）：Location、Health、Financial Info（我们接触不到支付宝/苹果侧的卡号余额等支付工具信息）、Browsing/Search History、Sensitive Info、Contacts、Crash Data（未接崩溃收集 SDK）。
 
 **变更纪律**：接入崩溃收集 SDK、广告 SDK、统计 SDK 或新增收集类别时，先更新 14.1 → 同步 privacy-policy.html → 再按本表更新 ASC 申报。
+| **2026-12-01 冲刺（私信列表头像跳主页，Pixel 7 AVD 实测）** | `dm_conversations_page.dart` `_buildEntry`：头像外包 InkWell（`customBorder: CircleBorder()` 圆形涟漪反馈，尺寸/样式/排版不动；内层命中优先，整项 InkWell 进聊天行为不变）；onTap 复用 UserProfilePage(uid: c.peerId)（与聊天页头像跳转同款写法），peerId≤0 静默不响应、已注销主页走现有兜底零新增；**自测**：uid23/密码 666666（用户误记 666666）登录生产，三条会话头像（火爆鸡翅翅翅翅/徽章测试号/船长27）分别跳对应主页且资料对得上，点会话项文字区仍进聊天、返回正常；`flutter analyze` 0 issues；commit 4dd793b 已推 GitHub main。⚠️ 环境实锤：自测在**本机** Android Studio 的 Pixel 7 AVD（emulator-5554，E:/Program/Android/SDK）——生产 ECS（8.210.145.212）无显示/KVM/SDK 跑不了 AVD，「服务器上的 AVD」不存在 |
