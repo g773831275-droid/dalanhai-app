@@ -20,7 +20,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # + 新增 IAP 属重大迭代；CFBundleShortVersionString=2.0.0 需 > 已批准的 1.0（苹果 90062）；
 # 注意 pubspec version 必须三段式（2.0 两段会解析失败）；同版本下重打包需递增构建号 +2/+3；
 # ASC 侧需新建 2.0 版本保持一致）
-version: 2.0.1+1
+version: 2.0.2+2
 
 environment:
   sdk: ^3.12.2
