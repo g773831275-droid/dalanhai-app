@@ -18,6 +18,8 @@ workflows:
     integrations:
       app_store_connect: 大蓝海
     environment:
+      # 钉 Flutter 版本与本地一致（3.44.9/Dart 3.12.2）——镜像默认 3.11.5 不满足 pubspec ^3.12.2
+      flutter: 3.44.9
       xcode: 26.5
       vars:
         BUNDLE_ID: com.kaitengguan.dalanhai
