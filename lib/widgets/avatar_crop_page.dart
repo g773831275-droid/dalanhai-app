@@ -51,7 +51,17 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
         _imgH = frame.image.height;
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) {
+        setState(() => _failed = true);
+        // 解码失败醒目提示（页内小字易被忽略，导致「静默失败」观感）
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('图片读取失败，请返回重新选择一张图片',
+              style: TextStyle(color: Colors.white, fontSize: 13)),
+          backgroundColor: const Color(0xFFB3402A),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+        ));
+      }
     }
   }
 

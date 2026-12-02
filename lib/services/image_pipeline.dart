@@ -79,14 +79,18 @@ void validateImageCount(int count) {
 /// Web 端 flutter_image_compress 不可用 → 原样返回（头像链路仅移动端联调）。
 Future<Uint8List> compressAvatarBytes(Uint8List src) async {
   if (kIsWeb) return src;
-  Uint8List? out = await FlutterImageCompress.compressWithList(
+  // 防御性 as Uint8List?：插件签名为非空，但部分设备（鸿蒙）原生压缩失败
+  // 实际可能返回 null（违反签名），必须按 null 显式兜底而非静默崩溃
+  final Uint8List? out = await FlutterImageCompress.compressWithList(
     src,
     minWidth: 1024,
     minHeight: 1024,
     quality: 80, // 0.8
     format: CompressFormat.jpeg,
-  );
-  if (out.isEmpty) {
+  ) as Uint8List?;
+  // null 容错与发帖链路 compressImage 统一：compressWithList 失败返回 null，
+  // 部分设备（如鸿蒙）原生压缩失败走此分支，必须显式报错而非静默
+  if (out == null || out.isEmpty) {
     throw const MediaValidationException('头像处理失败，请换一张试试');
   }
   return out;

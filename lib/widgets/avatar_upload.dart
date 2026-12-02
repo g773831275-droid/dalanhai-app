@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../services/cloud_api.dart';
-import '../services/image_pipeline.dart';
+import '../services/image_pipeline.dart' show MediaValidationException, compressAvatarBytes;
 import '../services/media_rules.dart';
 import '../theme/colors.dart';
 import 'alert_toast.dart';
@@ -56,6 +56,11 @@ Future<String?> uploadAvatarFlow(BuildContext context) async {
     // 6. 提交 profile：后端 HEAD 二次校验 + Green 图片审核，通过才落库
     final r = await CloudApi.instance.updateProfile(avatar: key);
     return r.avatar ?? key;
+  } on MediaValidationException catch (e) {
+    // 图片处理失败（压缩/校验层）：明确告知换图，不用网络文案掩盖
+    if (!context.mounted) return null;
+    showAlertToast(context, e.message);
+    return null;
   } on ApiException catch (e) {
     // v2.9.5 统一规范：图片上传类报错用「醒目 Toast」；流程终止不更新本地头像
     if (!context.mounted) return null;
@@ -65,7 +70,8 @@ Future<String?> uploadAvatarFlow(BuildContext context) async {
     );
     return null;
   } catch (_) {
-    if (context.mounted) showAlertToast(context, '头像更新失败，请检查网络后重试');
+    // 网络/未知异常：与图片处理失败区分文案
+    if (context.mounted) showAlertToast(context, '上传失败，请检查网络后重试');
     return null;
   }
 }
