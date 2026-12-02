@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -127,24 +129,47 @@ class CommentSectionState extends State<CommentSection> {
   }
 
   /// 预热子回复：默认折叠展示前 2 条（超过 2 条出「查看余下 X 条回复」按钮）。
-  /// 只拉有回复且未加载过 thread 的一级评论；失败静默（展开时可重试）。
+  /// 只拉有回复且未加载过 thread 的一级评论。
+  /// 并发限流（同时≤3）避免详情页打开瞬间的请求风暴；单条 8s 硬超时；
+  /// 失败/超时移除 thread 交由渲染层兜底按钮接管（可重试），不留空壳。
   Future<void> _prefetchReplies(List<CloudComment> parents) async {
-    for (final c in parents) {
-      if (c.replyCount <= 0 || _threads.containsKey(c.commentId)) continue;
-      try {
-        final PagedComments r =
-            await _api.fetchReplies(c.commentId, page: 1, size: 2);
-        if (!mounted) return;
-        setState(() {
-          final t = _threads.putIfAbsent(c.commentId, () => _ReplyThread());
-          final known = t.list.map((x) => x.commentId).toSet();
-          t.list.addAll(r.list.where((x) => !known.contains(x.commentId)));
-          t.total = r.total; // 后端口径的子回复总数（与「X 条回复」标注对齐）
-        });
-      } on ApiException {
-        // 单条预热失败不影响其他评论
+    final List<CloudComment> queue = parents
+        .where((c) => c.replyCount > 0 && !_threads.containsKey(c.commentId))
+        .toList();
+    if (queue.isEmpty) return;
+    const int maxInFlight = 3;
+    int cursor = 0;
+
+    Future<void> worker() async {
+      while (mounted && cursor < queue.length) {
+        final CloudComment c = queue[cursor++];
+        final _ReplyThread t = _threadOf(c.commentId); // 先建：渲染层出加载圈
+        t
+          ..loading = true
+          ..total = c.replyCount;
+        if (mounted) setState(() {});
+        try {
+          final PagedComments r = await _api
+              .fetchReplies(c.commentId, page: 1, size: 2)
+              .timeout(const Duration(seconds: 8));
+          if (!mounted) return;
+          setState(() {
+            final Set<int> known = t.list.map((x) => x.commentId).toSet();
+            t.list.addAll(r.list.where((x) => !known.contains(x.commentId)));
+            t.total = r.total; // 后端口径的子回复总数（与「X 条回复」标注对齐）
+            t.loading = false;
+          });
+        } on ApiException {
+          if (mounted) setState(() => _threads.remove(c.commentId));
+        } on TimeoutException {
+          if (mounted) setState(() => _threads.remove(c.commentId));
+        }
       }
     }
+
+    await Future.wait(<Future<void>>[
+      for (int i = 0; i < maxInFlight; i++) worker(),
+    ]);
   }
 
   /// 发送成功后插入一级评论（追加尾部，时间正序口径）
@@ -708,8 +733,11 @@ class CommentSectionState extends State<CommentSection> {
             )),
           ]),
         ),
-        // 子评论（缩进树）。预热失败（thread 缺失）但 replyCount>2 时仍出展开按钮兜底
-        if ((t != null && t.list.isNotEmpty) || (t == null && c.replyCount > 2)) ...[
+        // 子评论（缩进树）。三态兜底：预热成功有数据 / thread 缺失且 replyCount>2 /
+        // thread 空壳（挂起或失败）——空壳时出加载圈或「查看 N 条回复」按钮，禁止纯空白
+        if ((t != null && t.list.isNotEmpty) ||
+            (t == null && c.replyCount > 2) ||
+            (t != null && t.total > 0 && t.list.isEmpty)) ...[
           const SizedBox(height: 6),
           Padding(
             padding: const EdgeInsets.only(left: 36),
