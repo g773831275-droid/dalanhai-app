@@ -81,95 +81,120 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
   /// 复制链接兜底：更新地址行常显随时可复制（iOS=App Store 链接 /
   /// Android=官网下载页，由 VersionGate 按平台分流）；跳转失败给出
   /// 平台对应的引导文案，用户不再卡在弹窗无出路。
+  ///
+  /// ⚠️ 弹窗是压在 Scaffold 之上的 modal 路由，ScaffoldMessenger 的 SnackBar
+  /// 画在 Scaffold 层会被 dialog 盖住（用户看不到反馈）——因此所有反馈
+  /// 一律画在弹窗内部：复制 = 按钮文字「已复制 ✓」1.5s 还原；跳转失败 =
+  /// content 内红色警示文字。不依赖任何 Overlay/层级。
   void _showForceUpdateDialog(String url) {
     final BuildContext? navCtx = appNavigatorKey.currentContext;
     if (navCtx == null) return;
     final bool isIOS = Platform.isIOS;
-    final String copyDoneMsg = isIOS
-        ? '已复制，请在浏览器或 App Store 中打开'
-        : '已复制，请打开浏览器粘贴下载';
     final String launchFailMsg = isIOS
         ? '未能打开 App Store，请复制链接手动打开，或在 App Store 搜索本应用名更新'
         : '未自动打开浏览器，请复制地址手动打开';
 
-    void snack(BuildContext ctx, String msg, {bool warn = false}) {
-      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
-        content: Text(msg,
-            style: TextStyle(
-                color: warn ? Colors.white : Colors.white70, fontSize: 13)),
-        backgroundColor: warn ? const Color(0xFFB3402A) : AppColors.cardSolid,
-        behavior: SnackBarBehavior.floating,
-      ));
-    }
-
-    Future<void> doLaunch() async {
+    Future<void> doLaunch(void Function() onFail) async {
       final Uri uri = Uri.parse(url);
+      debugPrint('[force-update] doLaunch tapped, url=$url');
       try {
-        if (await canLaunchUrl(uri)) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        // 不用 canLaunchUrl 前置：Android 11+ 包可见性限制下，manifest 未声明
+        // <queries> ACTION_VIEW+scheme https 时它对网页链接恒 false，会误杀主路径；
+        // launchUrl 的返回值才是真实结果（失败返回 false 或抛异常）
+        final bool ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (ok) {
+          debugPrint('[force-update] launchUrl ok');
           return;
         }
       } on Exception {
         // 跳转异常走失败兜底
       }
-      // canLaunch=false / 异常 → 兜底提示（async gap 后需 mounted 守卫）
-      if (navCtx.mounted) snack(navCtx, launchFailMsg, warn: true);
+      debugPrint('[force-update] launch failed, show inline warn');
+      onFail();
     }
 
     showDialog<void>(
       context: navCtx,
       barrierDismissible: false, // 点空白不消失
-      builder: (BuildContext dialogCtx) => PopScope(
-        canPop: false, // Android 返回键也不放行
-        child: AlertDialog(
-          backgroundColor: AppColors.deep,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('发现新版本',
-              style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('当前版本已停止支持，请更新到最新版本后继续使用大蓝海。',
-                  style:
-                      TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-              const SizedBox(height: 12),
-              // 更新地址行常显：随时可复制，不等跳转失败才出现
-              Row(children: [
-                Expanded(
-                  child: Text(url,
-                      style: const TextStyle(
-                          color: AppColors.sky, fontSize: 12),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
-                ),
-                TextButton.icon(
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: url));
-                    if (dialogCtx.mounted) snack(dialogCtx, copyDoneMsg);
-                  },
+      builder: (BuildContext dialogCtx) {
+        // 弹窗内自持状态：复制按钮文案切换 / 失败警示显隐
+        bool copied = false;
+        bool launchFailed = false;
+        return PopScope(
+          canPop: false, // Android 返回键也不放行
+          child: StatefulBuilder(
+            builder: (BuildContext sbCtx, StateSetter setState) => AlertDialog(
+              backgroundColor: AppColors.deep,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16)),
+              title: const Text('发现新版本',
+                  style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('当前版本已停止支持，请更新到最新版本后继续使用大蓝海。',
+                      style: TextStyle(
+                          color: AppColors.textSecondary, fontSize: 13)),
+                  const SizedBox(height: 12),
+                  // 更新地址行常显：随时可复制，不等跳转失败才出现
+                  Row(children: [
+                    Expanded(
+                      child: Text(url,
+                          style: const TextStyle(
+                              color: AppColors.sky, fontSize: 12),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        debugPrint('[force-update] copy tapped');
+                        if (copied) return;
+                        await Clipboard.setData(ClipboardData(text: url));
+                        debugPrint('[force-update] clipboard set: $url');
+                        if (!sbCtx.mounted) return;
+                        setState(() => copied = true);
+                        // 1.5s 后还原「复制」，弹窗不可关闭期间必然可见
+                        Future.delayed(const Duration(milliseconds: 1500),
+                            () {
+                          if (sbCtx.mounted) setState(() => copied = false);
+                        });
+                      },
+                      style: TextButton.styleFrom(
+                          foregroundColor: AppColors.sky,
+                          padding: const EdgeInsets.symmetric(horizontal: 8)),
+                      icon: Icon(copied ? Icons.check : Icons.copy, size: 14),
+                      label: Text(copied ? '已复制 ✓' : '复制',
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                  ]),
+                  // 跳转失败兜底：内联红色警示（SnackBar 会被 dialog 盖住）
+                  if (launchFailed) ...[
+                    const SizedBox(height: 8),
+                    Text(launchFailMsg,
+                        style: const TextStyle(
+                            color: Color(0xFFFF8A7A), fontSize: 12)),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => doLaunch(() {
+                    if (sbCtx.mounted) setState(() => launchFailed = true);
+                  }),
                   style: TextButton.styleFrom(
-                      foregroundColor: AppColors.sky,
-                      padding: const EdgeInsets.symmetric(horizontal: 8)),
-                  icon: const Icon(Icons.copy, size: 14),
-                  label: const Text('复制', style: TextStyle(fontSize: 12)),
+                      foregroundColor: AppColors.gold),
+                  child: const Text('立即更新',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
-              ]),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: doLaunch,
-              style: TextButton.styleFrom(foregroundColor: AppColors.gold),
-              child: const Text('立即更新',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
