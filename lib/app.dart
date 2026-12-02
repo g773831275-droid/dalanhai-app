@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
@@ -75,9 +77,45 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
 
   /// 同步弹窗（无 async gap）：navigatorKey 的 context 与 State.mounted 无关，
   /// 不触发 use_build_context_synchronously。
+  ///
+  /// 复制链接兜底：更新地址行常显随时可复制（iOS=App Store 链接 /
+  /// Android=官网下载页，由 VersionGate 按平台分流）；跳转失败给出
+  /// 平台对应的引导文案，用户不再卡在弹窗无出路。
   void _showForceUpdateDialog(String url) {
     final BuildContext? navCtx = appNavigatorKey.currentContext;
     if (navCtx == null) return;
+    final bool isIOS = Platform.isIOS;
+    final String copyDoneMsg = isIOS
+        ? '已复制，请在浏览器或 App Store 中打开'
+        : '已复制，请打开浏览器粘贴下载';
+    final String launchFailMsg = isIOS
+        ? '未能打开 App Store，请复制链接手动打开，或在 App Store 搜索本应用名更新'
+        : '未自动打开浏览器，请复制地址手动打开';
+
+    void snack(BuildContext ctx, String msg, {bool warn = false}) {
+      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+        content: Text(msg,
+            style: TextStyle(
+                color: warn ? Colors.white : Colors.white70, fontSize: 13)),
+        backgroundColor: warn ? const Color(0xFFB3402A) : AppColors.cardSolid,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+
+    Future<void> doLaunch() async {
+      final Uri uri = Uri.parse(url);
+      try {
+        if (await canLaunchUrl(uri)) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+          return;
+        }
+      } on Exception {
+        // 跳转异常走失败兜底
+      }
+      // canLaunch=false / 异常 → 兜底提示（async gap 后需 mounted 守卫）
+      if (navCtx.mounted) snack(navCtx, launchFailMsg, warn: true);
+    }
+
     showDialog<void>(
       context: navCtx,
       barrierDismissible: false, // 点空白不消失
@@ -91,13 +129,40 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
                   color: AppColors.textPrimary,
                   fontSize: 17,
                   fontWeight: FontWeight.w700)),
-          content: const Text(
-              '当前版本已停止支持，请更新到最新版本后继续使用大蓝海。',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('当前版本已停止支持，请更新到最新版本后继续使用大蓝海。',
+                  style:
+                      TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+              const SizedBox(height: 12),
+              // 更新地址行常显：随时可复制，不等跳转失败才出现
+              Row(children: [
+                Expanded(
+                  child: Text(url,
+                      style: const TextStyle(
+                          color: AppColors.sky, fontSize: 12),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: url));
+                    if (dialogCtx.mounted) snack(dialogCtx, copyDoneMsg);
+                  },
+                  style: TextButton.styleFrom(
+                      foregroundColor: AppColors.sky,
+                      padding: const EdgeInsets.symmetric(horizontal: 8)),
+                  icon: const Icon(Icons.copy, size: 14),
+                  label: const Text('复制', style: TextStyle(fontSize: 12)),
+                ),
+              ]),
+            ],
+          ),
           actions: [
             TextButton(
-              onPressed: () => launchUrl(Uri.parse(url),
-                  mode: LaunchMode.externalApplication),
+              onPressed: doLaunch,
               style: TextButton.styleFrom(foregroundColor: AppColors.gold),
               child: const Text('立即更新',
                   style: TextStyle(fontWeight: FontWeight.w700)),
