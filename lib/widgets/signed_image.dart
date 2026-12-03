@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/media_sign_cache.dart';
 import '../theme/colors.dart';
+import 'net_image.dart';
 
 /// attachKey 时效签名渲染组件（v2.6 防爬渲染链路）
 ///
@@ -61,11 +62,11 @@ class _SignedImageState extends State<SignedImage> {
           // 过期重取失败 / 违规 / 无权限 / 不存在 —— 统一占位图，不暴露原因
           return const _Placeholder(icon: Icons.hide_image_outlined);
         }
-        return Image.network(
-          url,
+        // v2.9.14：Image.network → 磁盘缓存 + 降采样组件
+        // （内存 → 磁盘 → 网络，往返滑动/杀进程重进不再重复下载）
+        return PostNetworkImage(
+          url: url,
           fit: widget.fit,
-          errorBuilder: (_, _, _) =>
-              const _Placeholder(icon: Icons.hide_image_outlined),
         );
       },
     );

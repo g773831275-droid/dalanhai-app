@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/media_sign_cache.dart';
 import '../theme/colors.dart';
+import 'net_image.dart';
 
 /// v2.9.4 统一头像组件 —— 船长页 / 港口 feed / 帖子详情 / 评论区 / 群组共用。
 ///
@@ -51,20 +52,23 @@ class UserAvatar extends StatelessWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: FutureBuilder<String?>(
-            future: MediaSignCache.instance.urlForKey(a),
-            builder: (context, snap) {
-              final url = snap.data;
-              if (url == null || url.isEmpty) return _initialCircle();
-              return Image.network(
-                url,
-                fit: BoxFit.cover,
-                width: size,
-                height: size,
-                errorBuilder: (_, _, _) => _initialCircle(),
-              );
-            },
-          ),
+            child: FutureBuilder<String?>(
+              future: MediaSignCache.instance.urlForKey(a),
+              builder: (context, snap) {
+                final url = snap.data;
+                if (url == null || url.isEmpty) return _initialCircle();
+                // v2.9.14：Image.network → 磁盘缓存小图组件
+                // （他人头像往返滑动/杀进程重进不再重复下载）
+                return AvatarNetworkImage(
+                  url: url,
+                  fit: BoxFit.cover,
+                  width: size,
+                  height: size,
+                  // 失败回退首字占位（与旧 Image.network errorBuilder 口径一致）
+                  errorWidget: _initialCircle(),
+                );
+              },
+            ),
         ),
       );
     }

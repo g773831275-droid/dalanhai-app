@@ -80,6 +80,7 @@ dependencies:
 
   # v2.9.13 bug1a：私信本地通知（前台横幅/后台通知；Android 13+ 需运行时权限）
   flutter_local_notifications: ^19.0.0
+  cached_network_image_ce: ^4.13.2
 
 # ── 插件构建配置 ─────────────────────────────────────────
 # tobias 5.3.4 iOS podspec 硬校验：pod install 时必须提供 url_scheme

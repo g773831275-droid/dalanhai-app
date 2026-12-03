@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/media_sign_cache.dart';
 import '../theme/colors.dart';
+import 'net_image.dart';
 
 /// v2.9.4 港口多图流式布局 + 全屏大图预览器（自研，零第三方依赖）
 ///
@@ -150,15 +151,12 @@ class _SignedImageThumbState extends State<SignedImageThumb> {
           if (url == null) {
             return const _ViewerPlaceholder(icon: Icons.hide_image_outlined);
           }
-          return Image.network(
-            url,
+          // v2.9.14：Image.network → 磁盘缓存 + 降采样组件（组件内置 150ms 淡入）
+          return PostNetworkImage(
+            url: url,
             fit: BoxFit.cover,
             width: double.infinity,
             height: double.infinity,
-            // 渐入：首帧未就绪时透明，避免白块闪烁
-            frameBuilder: (c, child, frame, wasSync) =>
-                wasSync ? child : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 250), child: child),
-            errorBuilder: (_, _, _) => const _ViewerPlaceholder(icon: Icons.hide_image_outlined),
           );
         },
       ),
@@ -294,17 +292,13 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
                         if (url == null) {
                           return const _ViewerPlaceholder(icon: Icons.hide_image_outlined);
                         }
-                        return Image.network(
-                          url,
+                        // v2.9.14：Image.network → 磁盘缓存组件（磁盘命中后
+                        // 预览器打开秒显；fit contain 保持整图可见不变）
+                        return PostNetworkImage(
+                          url: url,
                           fit: BoxFit.contain,
-                          frameBuilder: (c, child, frame, wasSync) => wasSync
-                              ? child
-                              : AnimatedOpacity(
-                                  opacity: frame == null ? 0 : 1,
-                                  duration: const Duration(milliseconds: 250),
-                                  child: child),
-                          errorBuilder: (_, _, _) =>
-                              const _ViewerPlaceholder(icon: Icons.hide_image_outlined),
+                          width: double.infinity,
+                          height: double.infinity,
                         );
                       },
                     ),
