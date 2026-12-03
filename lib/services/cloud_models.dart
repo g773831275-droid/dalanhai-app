@@ -791,6 +791,33 @@ class CloudNotification {
   final String? postExcerpt;
   final bool read;
   final int createdAt;
+
+  /// v2.9.14 SWR 快照落盘 / 已读回写（内存与快照同步 read 状态）
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'type': type,
+        'actorId': actorId,
+        'actorNickname': actorNickname,
+        'actorAvatar': actorAvatar,
+        'postId': postId,
+        'commentId': commentId,
+        'postExcerpt': postExcerpt,
+        'read': read,
+        'createdAt': createdAt,
+      };
+
+  CloudNotification withRead(bool value) => CloudNotification(
+        id: id,
+        type: type,
+        actorId: actorId,
+        actorNickname: actorNickname,
+        actorAvatar: actorAvatar,
+        postId: postId,
+        commentId: commentId,
+        postExcerpt: postExcerpt,
+        read: value,
+        createdAt: createdAt,
+      );
 }
 
 /// 私信会话条目（GET /api/user/dm/conversations）
@@ -819,6 +846,16 @@ class CloudConversation {
   final String lastContent;
   final int lastAt;
   final int unread;
+
+  /// v2.9.14 SWR 快照落盘
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'peerId': peerId,
+        'peerNickname': peerNickname,
+        'peerAvatar': peerAvatar,
+        'lastContent': lastContent,
+        'lastAt': lastAt,
+        'unread': unread,
+      };
 }
 
 /// 私信消息（GET /api/user/dm/:peerUid/messages）

@@ -6,6 +6,8 @@ import 'user_profile_page.dart';
 
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
+import '../services/notification_cache.dart';
+import '../services/social_state.dart';
 import '../theme/colors.dart';
 import '../widgets/alert_toast.dart';
 import '../widgets/user_avatar.dart';
@@ -30,14 +32,39 @@ class _DmConversationsPageState extends State<DmConversationsPage>
   List<CloudConversation> _list = [];
   bool _loading = true;
   int _totalUnread = 0;
+  int? _uid; // 缓存键（uid 分 key，换号不可见）
   Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _reload();
+    _hydrate();
     _startPoll();
+  }
+
+  /// v2.9.14 水合优先：内存保活 → prefs 快照先渲染，再静默拉新；
+  /// 沿用现有 15s 静默轮询（私信独立会话结构，不套通知合并逻辑）
+  Future<void> _hydrate() async {
+    try {
+      _uid = await MeState.instance.uid();
+    } on ApiException {
+      _uid = 0;
+    }
+    List<CloudConversation>? cached;
+    if (_uid != null && _uid! > 0) {
+      cached = await NotificationCache.instance.dmConvSnap(_uid!);
+    }
+    if (!mounted) return;
+    final bool hasCache = cached != null && cached.isNotEmpty;
+    if (hasCache) {
+      setState(() {
+        _list = cached!;
+        _totalUnread = cached.fold(0, (sum, c) => sum + c.unread);
+        _loading = false;
+      });
+    }
+    _reload(silent: hasCache);
   }
 
   // 生命周期感知：后台停轮询，回前台立即刷新
@@ -77,9 +104,14 @@ class _DmConversationsPageState extends State<DmConversationsPage>
         _totalUnread = list.fold(0, (sum, c) => sum + c.unread);
         _loading = false;
       });
+      if (_uid != null && _uid! > 0) {
+        await NotificationCache.instance.saveDmConv(_uid!, list);
+      }
       widget.onChanged?.call();
     } on ApiException catch (e) {
       if (!mounted) return;
+      // SWR：已有内存/快照数据时静默保留不清空不报错（阶段4红点解耦）
+      if (silent && _list.isNotEmpty) return;
       setState(() => _loading = false);
       if (!silent) showAlertToast(context, e.message);
     }

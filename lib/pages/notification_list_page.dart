@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
+import '../services/notification_cache.dart';
+import '../services/social_state.dart';
 import '../theme/colors.dart';
 import '../widgets/alert_toast.dart';
 import 'cloud_post_detail_page.dart';
@@ -31,6 +33,7 @@ class _NotificationListPageState extends State<NotificationListPage> {
   bool _loading = true;
   bool _marking = false;
   bool _busy = false; // 单条跳转防重复
+  int? _uid; // 缓存键（uid+type 分 key，换号不可见）
 
   String get _typeTitle {
     switch (widget.type) {
@@ -48,22 +51,57 @@ class _NotificationListPageState extends State<NotificationListPage> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    _hydrate();
   }
 
-  Future<void> _reload() async {
-    setState(() => _loading = true);
+  /// v2.9.14 水合优先：内存保活 → prefs 快照 → 毫秒级先渲染；
+  /// 有数据时后台静默刷新（不转圈），无数据才走首拉转圈
+  Future<void> _hydrate() async {
+    try {
+      _uid = await MeState.instance.uid();
+    } on ApiException {
+      _uid = 0;
+    }
+    List<CloudNotification>? cached;
+    if (_uid != null && _uid! > 0) {
+      cached = await NotificationCache.instance.notifSnap(_uid!, widget.type);
+    }
+    if (!mounted) return;
+    final bool hasCache = cached != null && cached.isNotEmpty;
+    if (hasCache) {
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(cached!);
+        _loading = false;
+      });
+    }
+    _reload(silent: hasCache); // 保活≠不更新：进页面后台静默拉新，不挡屏
+  }
+
+  /// [silent] 已有内存/快照数据时为 true：不转圈、失败不清空不报错
+  /// （阶段4：静默刷新失败不 toast、不清空，红点不受影响）
+  Future<void> _reload({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
     try {
       final list = await _api.fetchNotifications(type: widget.type);
       if (!mounted) return;
       setState(() {
+        // 阶段3退化合并：服务端全量列表 id 天然唯一（去重），id DESC 有序
+        // （无 after 游标，after_id 增量留 TODO——notifications.id 全局自增）
         _items
           ..clear()
           ..addAll(list);
         _loading = false;
       });
+      if (_uid != null && _uid! > 0) {
+        await NotificationCache.instance.saveNotif(_uid!, widget.type, list);
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
+      if (silent && _items.isNotEmpty) {
+        return; // SWR：保留快照/内存继续显示，不清空不报错
+      }
       setState(() => _loading = false);
       showAlertToast(context, e.message);
     }
@@ -117,9 +155,23 @@ class _NotificationListPageState extends State<NotificationListPage> {
     return '${t.month}月${t.day}日';
   }
 
+  /// 已读上报 + 本地回写（内存与快照同步置 read，红点立即消失，
+  /// 不等重拉也不被列表刷新阻塞——阶段4解耦）
   Future<void> _markRead(List<int> ids) async {
+    if (ids.isEmpty) return;
     try {
       await _api.markNotificationsRead(ids);
+      if (_uid != null && _uid! > 0) {
+        await NotificationCache.instance
+            .markNotifRead(_uid!, widget.type, ids.toSet());
+      }
+      if (mounted) {
+        setState(() {
+          for (var k = 0; k < _items.length; k++) {
+            if (ids.contains(_items[k].id)) _items[k] = _items[k].withRead(true);
+          }
+        });
+      }
       widget.onChanged?.call();
     } on ApiException {
       // 已读失败不影响跳转
@@ -137,8 +189,19 @@ class _NotificationListPageState extends State<NotificationListPage> {
         backgroundColor: AppColors.ocean,
         behavior: SnackBarBehavior.floating,
       ));
+      // v2.9.14：全部已读本地回写（内存+快照全量置 read），不再全量重拉
+      final allIds = _items.map((n) => n.id).toSet();
+      if (_uid != null && _uid! > 0 && allIds.isNotEmpty) {
+        await NotificationCache.instance.markNotifRead(_uid!, widget.type, allIds);
+      }
+      if (mounted) {
+        setState(() {
+          for (var k = 0; k < _items.length; k++) {
+            _items[k] = _items[k].withRead(true);
+          }
+        });
+      }
       widget.onChanged?.call();
-      await _reload();
     } on ApiException catch (e) {
       if (mounted) showAlertToast(context, e.message);
     } finally {
@@ -168,7 +231,7 @@ class _NotificationListPageState extends State<NotificationListPage> {
     } finally {
       if (mounted) {
         setState(() => _busy = false);
-        _reload(); // 从详情返回后重拉（单条已读红点消失）
+        _reload(silent: true); // 从详情返回后台静默拉新（单条已读已本地回写，不挡屏）
       }
     }
   }

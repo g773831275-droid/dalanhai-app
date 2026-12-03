@@ -2,6 +2,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'cloud_api.dart';
 import 'media_sign_cache.dart';
+import 'notification_cache.dart';
 
 /// JWT 登录态持久化 + 自动注入 CloudApi（v2.7 P0；v2.9.6 域名单点管理）
 ///
@@ -78,5 +79,6 @@ class SessionStore {
     refreshToken = null;
     CloudApi.instance.configure(baseUrl: defaultBaseUrl);
     MediaSignCache.instance.clear(); // 时效签名与用户绑定，登出即清
+    NotificationCache.instance.clearMem(); // v2.9.14 通知/会话内存保活，登出即清（换号不串号）
   }
 }
