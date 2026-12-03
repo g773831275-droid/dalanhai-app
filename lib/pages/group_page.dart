@@ -17,6 +17,20 @@ import '../widgets/user_avatar.dart';
 /// 已读：进群/收到新消息自动 markGroupRead；未读角标由闹市列表动态刷新
 /// 交互：乐观发送（本地即时渲染气泡，回执成功才算发送完成，失败 toast 回填）；
 /// 上拉加载更早历史消息；空输入发送置灰；气泡/输入框布局沿用现有 UI
+///
+/// v2.9.14 顺序修复：轮询/首拉合并统一按 msg_id 升序重排——服务端最新-20
+/// 窗口在消息被删/本地库空洞/换设备时下滑，会把本地缺失的旧消息当 fresh
+/// 卷进来，直接尾部追加会破坏 msg_id 单调性（旧消息跑到列表最底部）。
+
+/// 消息按 msg_id 升序（等同服务端时间序）。
+/// 乐观发送中的临时气泡 msgId 为负数（-timestamp），用哨兵值恒排最后，
+/// 避免 sort 把「发送中」的气泡拽到列表顶端。
+int _msgIdOrder(CloudGroupMessage a, CloudGroupMessage b) {
+  const int sentinel = 0x7FFFFFFFFFFFFFFF;
+  final int av = a.msgId <= 0 ? sentinel : a.msgId;
+  final int bv = b.msgId <= 0 ? sentinel : b.msgId;
+  return av.compareTo(bv);
+}
 class GroupPage extends StatefulWidget {
   final String groupId; // 云端固定群 id（g001-g006）
   const GroupPage({super.key, required this.groupId});
@@ -155,7 +169,11 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
         } catch (_) {}
       }
       setState(() {
-        _msgs.insertAll(0, older);
+        _msgs
+          ..insertAll(0, older)
+          // 保险重排：prepend 语义由服务端 before 查询保证，此处防边界
+          // （成本低，列表量级 ≤ 数百条）
+          ..sort(_msgIdOrder);
         _reachedEnd = older.length < 20;
       });
       // 保持当前阅读位置：加载后向下补偿新增行高
@@ -194,7 +212,13 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
       final fresh =
           latest.where((m) => m.msgId > 0 && !known.contains(m.msgId)).toList();
       if (fresh.isNotEmpty) {
-        setState(() => _msgs.addAll(fresh));
+        // v2.9.14：合并后整体按 msg_id 重排——窗口下滑卷进来的旧消息归位，
+        // 不再尾部堆叠（去重靠 known set，排序在其后）
+        setState(() {
+          _msgs
+            ..addAll(fresh)
+            ..sort(_msgIdOrder);
+        });
         _scrollToBottom();
         _markRead(); // 页面在前台打开即已读
       }
