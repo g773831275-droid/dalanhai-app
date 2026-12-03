@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
+import '../data/group_message_db.dart';
 import '../widgets/keyboard_dismiss.dart';
 import '../services/social_state.dart';
 import '../pages/user_profile_page.dart';
@@ -83,24 +84,40 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     } on ApiException {
       _myUid = 0;
     }
+    // v2.9.14 本地先渲染：SQLite 秒读，不再全屏转圈等网络。
+    // 本地无数据（首次进群/新用户）→ 轻量空态文案，后台静默拉取。
+    List<CloudGroupMessage> local = const [];
+    if (_myUid > 0) {
+      try {
+        local = await GroupMessageDb.instance.loadLatest(_myUid, widget.groupId);
+      } catch (_) {
+        // 本地库异常不阻塞渲染，走网络兜底
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _msgs
+        ..clear()
+        ..addAll(local);
+      // _loading 语义 = 后台首拉未完成（本地空且还没拉到网络数据时给轻量提示）
+      _reachedEnd = local.length < 20;
+    });
+    if (local.isNotEmpty) {
+      _scrollToBottom();
+      _markRead(); // 进群即已读（以本地水位标记）
+    }
+    _loadInfo(); // 群名/成员数后台异步，拿到后局部更新标题区，不阻塞消息列表
+    _pollNew(); // 后台静默补最新 20 条（含落库 + 内存合并）
+  }
+
+  /// 群元信息后台异步加载（失败静默，标题区留空不报错）
+  Future<void> _loadInfo() async {
     try {
       final info = await _api.fetchGroupInfo(widget.groupId);
-      final msgs = await _api.fetchGroupMessages(widget.groupId);
       if (!mounted) return;
-      setState(() {
-        _info = info;
-        _msgs
-          ..clear()
-          ..addAll(msgs);
-        _loading = false;
-        _reachedEnd = msgs.length < 20;
-      });
-      _markRead();
-      _scrollToBottom();
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      showAlertToast(context, e.message);
+      setState(() => _info = info);
+    } on ApiException {
+      // 静默
     }
   }
 
@@ -131,6 +148,12 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     try {
       final older = await _api.fetchGroupMessages(widget.groupId, lastMsgId: before);
       if (!mounted) return;
+      // 落库：更早历史同样 upsert（本地已有按 msg_id 覆盖不重复）
+      if (_myUid > 0 && older.isNotEmpty) {
+        try {
+          await GroupMessageDb.instance.upsertAll(_myUid, older);
+        } catch (_) {}
+      }
       setState(() {
         _msgs.insertAll(0, older);
         _reachedEnd = older.length < 20;
@@ -150,22 +173,34 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 10s 轮询：拉最新 20 条合并尾部新消息（无 WebSocket，第一版轮询）
+  /// 10s 轮询：拉最新 20 条 → 按msg_id upsert 进本地库 → 合并尾部新消息
+  /// （无 WebSocket，第一版轮询；轮询失败静默保留本地数据不清空）
   Future<void> _pollNew() async {
     _pollSeq++;
     final seq = _pollSeq;
     try {
       final latest = await _api.fetchGroupMessages(widget.groupId);
       if (!mounted || seq != _pollSeq) return;
+      if (mounted) setState(() => _loading = false); // 后台首拉完成
+      // 落库（INSERT OR REPLACE，本地已有按 msg_id 覆盖不产生重复）
+      if (_myUid > 0) {
+        try {
+          await GroupMessageDb.instance.upsertAll(_myUid, latest);
+        } catch (_) {
+          // 库异常不阻塞内存渲染
+        }
+      }
       final known = _msgs.map((m) => m.msgId).toSet();
-      final fresh = latest.where((m) => !known.contains(m.msgId)).toList();
+      final fresh =
+          latest.where((m) => m.msgId > 0 && !known.contains(m.msgId)).toList();
       if (fresh.isNotEmpty) {
         setState(() => _msgs.addAll(fresh));
         _scrollToBottom();
         _markRead(); // 页面在前台打开即已读
       }
     } on ApiException {
-      // 静默
+      // 静默：断网/超时保留本地数据，不报错、不清空、不转圈
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -192,6 +227,12 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
       final idx = _msgs.indexWhere((m) => m.msgId == tempId);
       if (idx >= 0) {
         setState(() => _msgs[idx] = sent); // 回执替换临时气泡
+      }
+      // 回执落库（含服务端 msg_id/created_at，保证退出重进不丢）
+      if (_myUid > 0) {
+        try {
+          await GroupMessageDb.instance.upsertOne(_myUid, sent);
+        } catch (_) {}
       }
       _markRead();
     } on ApiException catch (e) {
@@ -266,11 +307,9 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
               ],
             ),
           ),
-          // 消息列表
+          // 消息列表（v2.9.14：本地秒渲染，本地空时轻量空态文案，不全屏转圈）
           Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator(color: AppColors.gold))
-                : ListView(
+            child: ListView(
                     controller: _scrollCtrl,
                     reverse: false,
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
@@ -307,11 +346,12 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                         ),
                       ),
                       if (_msgs.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 40),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 40),
                           child: Center(
-                            child: Text('还没有消息，来说第一句吧',
-                                style: TextStyle(color: AppColors.textTertiary, fontSize: 13)),
+                            child: Text(
+                                _loading ? '正在打捞海域消息…' : '还没有消息，来说第一句吧',
+                                style: const TextStyle(color: AppColors.textTertiary, fontSize: 13)),
                           ),
                         ),
                       ..._msgs.map((m) => _MsgBubble(

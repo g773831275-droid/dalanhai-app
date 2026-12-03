@@ -978,6 +978,7 @@ class CloudGroupMessage {
     this.senderClosed = false,
     required this.content,
     required this.createdAt,
+    this.msgType = 'text',
   });
 
   factory CloudGroupMessage.fromJson(Map<String, dynamic> j) {
@@ -993,6 +994,7 @@ class CloudGroupMessage {
       senderClosed: (j['senderClosed'] as bool?) ?? false,
       content: (j['content'] as String?) ?? '',
       createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+      msgType: (j['msgType'] as String?) ?? 'text',
     );
   }
 
@@ -1004,6 +1006,7 @@ class CloudGroupMessage {
   final bool senderClosed;
   final String content;
   final int createdAt;
+  final String msgType; // 服务端消息类型，当前仅 'text'（图片/撤回留位）
 }
 
 /// 大蓝海支持者徽章（GET /api/user/badge）——纯纪念装饰，不附带任何特权/权益
