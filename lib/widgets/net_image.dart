@@ -30,6 +30,7 @@ class PostNetworkImage extends StatelessWidget {
     this.width,
     this.height,
     this.errorWidget,
+    this.viewerMode = false,
   }) : _diskMaxSide = 1080;
 
   final String url;
@@ -41,6 +42,13 @@ class PostNetworkImage extends StatelessWidget {
   /// 加载失败占位覆盖（null = 组件默认破损图图标）
   final Widget? errorWidget;
 
+  /// v2.9.14 查看器模式（全屏预览器专用）：
+  /// - 占位/错误底色纯黑（与查看器黑色背景一致，空帧不可见——治滑动闪烁）；
+  /// - fadeIn 关闭（缓存命中直接显示，翻页无可见切换）；
+  /// - 不做 memCacheWidth 降采样（磁盘副本已 ≤1080 限内存），
+  ///   provider key 与 precacheImage 预取完全一致，邻页预取像素直接命中。
+  final bool viewerMode;
+
   @override
   Widget build(BuildContext context) {
     return _CachedNetImage(
@@ -51,6 +59,7 @@ class PostNetworkImage extends StatelessWidget {
       diskMaxSide: _diskMaxSide,
       errorIcon: Icons.hide_image_outlined,
       errorWidget: errorWidget,
+      viewerMode: viewerMode,
     );
   }
 }
@@ -100,6 +109,7 @@ class _CachedNetImage extends StatelessWidget {
     this.width,
     this.height,
     this.errorWidget,
+    this.viewerMode = false,
   });
 
   final String url;
@@ -109,6 +119,7 @@ class _CachedNetImage extends StatelessWidget {
   final int diskMaxSide;
   final IconData errorIcon;
   final Widget? errorWidget;
+  final bool viewerMode;
 
   @override
   Widget build(BuildContext context) {
@@ -117,9 +128,11 @@ class _CachedNetImage extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, cons) {
         // 按显示宽度 × DPR 解码：单轴缩放保持纵横比，避免 exact 双轴变形
+        // 查看器模式不做降采样（磁盘副本已 ≤1080），保 provider key 稳定供 precache 命中
         final double w = cons.maxWidth;
-        final int? memCacheWidth =
-            (w.isFinite && w > 0) ? (w * dpr).round().clamp(16, 2048) : null;
+        final int? memCacheWidth = (!viewerMode && w.isFinite && w > 0)
+            ? (w * dpr).round().clamp(16, 2048)
+            : null;
         return CachedNetworkImage(
           imageUrl: url,
           cacheKey: url, // 渲染 URL 已无签名 query，稳定（见文件头约定）
@@ -130,11 +143,17 @@ class _CachedNetImage extends StatelessWidget {
           maxWidthDiskCache: diskMaxSide,
           maxHeightDiskCache: diskMaxSide,
           // 短淡入：命中缓存/网络回来自动渐显，避免闪图
-          fadeInDuration: const Duration(milliseconds: 150),
+          // 查看器模式关闭淡入 + 占位纯黑：翻页零可见切换（治滑动闪烁）
+          fadeInDuration:
+              viewerMode ? Duration.zero : const Duration(milliseconds: 150),
           fadeOutDuration: Duration.zero,
-          placeholder: (_, _) => const _NetPlaceholder(Icons.hourglass_empty),
+          placeholder: (_, _) => viewerMode
+              ? const ColoredBox(color: Colors.black)
+              : const _NetPlaceholder(Icons.hourglass_empty),
           // ImageErrorWidgetBuilder：(context, url, error) → 占位
-          errorBuilder: (_, _, _) => errorWidget ?? _NetPlaceholder(errorIcon),
+          errorBuilder: (_, _, _) => viewerMode
+              ? const ColoredBox(color: Colors.black)
+              : (errorWidget ?? _NetPlaceholder(errorIcon)),
         );
       },
     );

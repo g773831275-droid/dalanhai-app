@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../services/media_sign_cache.dart';
@@ -199,13 +200,59 @@ class _ImageViewerPage extends StatefulWidget {
 class _ImageViewerPageState extends State<_ImageViewerPage> {
   late final PageController _pageCtrl = PageController(initialPage: widget.initialIndex);
   final TransformationController _transform = TransformationController();
-  late int _index = widget.initialIndex;
   bool _zoomed = false; // 图片处于放大态（>1.05x）→ 下滑关闭禁用，交给缩放平移
-  double _dragY = 0; // 下滑跟手位移
   TapDownDetails? _doubleTapDetails;
+
+  // ── v2.9.14 滑动闪烁修复：状态与图片区解耦（ValueNotifier 局部刷新）──
+  // URL 一次性预取（治③：future 稳定化，补 f5d101a 查看器漏修——每页
+  // FutureBuilder 内联 new future 导致重建即回 waiting 深色占位）；
+  // 翻页/拖拽不再整页 setState（治⑤），图片区不随翻页 rebuild。
+  late final ValueNotifier<List<String?>> _urlsN =
+      ValueNotifier<List<String?>>(List<String?>.filled(widget.count, null));
+  late final ValueNotifier<int> _indexN = ValueNotifier<int>(widget.initialIndex);
+  final ValueNotifier<double> _dragN = ValueNotifier<double>(0);
+  bool _closing = false; // 下滑关闭已触发（双指多路 up/cancel 防重入）
+  int _pageIndex = 0; // 手势逻辑用（非 UI），同步自 onPageChanged
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUrls();
+  }
+
+  /// 一次性取全部时效签名 URL（MediaSignCache 内存命中时微任务级完成），
+  /// URL 到位后预取当前 ±1 页（治①：邻页像素提前进 ImageCache）
+  Future<void> _loadUrls() async {
+    for (var i = 0; i < widget.count; i++) {
+      final String? url =
+          await MediaSignCache.instance.urlFor(widget.postId, index: i);
+      if (!mounted) return;
+      final List<String?> next = List<String?>.from(_urlsN.value);
+      next[i] = url;
+      _urlsN.value = next;
+      _precacheAround(_pageIndex);
+    }
+  }
+
+  /// 预取当前页 ±1 页：与 PostNetworkImage(viewerMode) 的 provider key
+  /// 完全一致（viewerMode 不降采样），预取像素直接命中 ImageCache
+  void _precacheAround(int index) {
+    final BuildContext ctx = context;
+    if (!ctx.mounted) return;
+    for (final int k in <int>[index - 1, index + 1]) {
+      if (k < 0 || k >= widget.count) continue;
+      final String? u = _urlsN.value[k];
+      if (u != null) {
+        precacheImage(CachedNetworkImageProvider(u), ctx);
+      }
+    }
+  }
 
   @override
   void dispose() {
+    _urlsN.dispose();
+    _indexN.dispose();
+    _dragN.dispose();
     _pageCtrl.dispose();
     _transform.dispose();
     super.dispose();
@@ -235,105 +282,129 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
   }
 
   void _onPointerMove(PointerMoveEvent e) {
-    if (_zoomed || _scale > 1.05) return;
+    if (_closing || _zoomed || _scale > 1.05) return;
     // 只跟手向下、且纵向占主导的位移（横向让给 PageView 切页）
     if (e.delta.dy > 0 && e.delta.dy > e.delta.dx.abs()) {
-      setState(() => _dragY += e.delta.dy);
+      _dragN.value += e.delta.dy; // ValueNotifier 局部刷新，不整页 setState
     }
   }
 
   void _onPointerUp() {
-    if (_dragY > 130) {
+    // 双指手势：每根手指各触发一次 up/cancel，第一根 pop 关闭查看器后，
+    // 第二根的 up 若再 pop 会把底下页面也弹掉（黑屏）——防重入只关一次
+    if (_closing) return;
+    final double d = _dragN.value;
+    _dragN.value = 0; // 无论关不关都清零，防残留累积（否则短滑后小滑会误触发）
+    if (d > 130) {
+      _closing = true;
       Navigator.of(context).pop();
-    } else if (_dragY > 0) {
-      setState(() => _dragY = 0); // 弹回
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final double fade = (1 - min(_dragY, 300) / 300).clamp(0.3, 1.0);
     return Scaffold(
-      backgroundColor: Colors.black.withValues(alpha: fade.clamp(0.0, 1.0)),
+      backgroundColor: Colors.black,
       body: Listener(
+        onPointerDown: (_) {
+          // 新手势起点清零：上次短滑未过阈值的残留会污染下次判定
+          if (!_closing) _dragN.value = 0;
+        },
         onPointerMove: _onPointerMove,
         onPointerUp: (_) => _onPointerUp(),
         onPointerCancel: (_) => _onPointerUp(),
-        child: AnimatedContainer(
-          duration: _dragY == 0 ? const Duration(milliseconds: 180) : Duration.zero,
-          curve: Curves.easeOut,
-          transform: Matrix4.translationValues(0, _dragY, 0),
-          child: Stack(children: [
-            PageView.builder(
-              controller: _pageCtrl,
-              itemCount: widget.count,
-              onPageChanged: (i) => setState(() {
-                _index = i;
-                _transform.value = Matrix4.identity();
-                _zoomed = false;
-                _dragY = 0;
-              }),
-              itemBuilder: (_, i) => Center(
-                child: InteractiveViewer(
-                  transformationController: _transform,
-                  minScale: 1.0,
-                  maxScale: 4.0,
-                  onInteractionStart: (_) => _zoomed = _scale > 1.05,
-                  child: GestureDetector(
-                    onDoubleTapDown: (d) => _doubleTapDetails = d,
-                    onDoubleTap: _onDoubleTap,
-                    child: FutureBuilder<String?>(
-                      future: MediaSignCache.instance.urlFor(widget.postId, index: i),
-                      builder: (context, snap) {
-                        if (snap.connectionState != ConnectionState.done) {
-                          return const _ViewerPlaceholder(icon: Icons.hourglass_empty);
-                        }
-                        final String? url = snap.data;
-                        if (url == null) {
-                          return const _ViewerPlaceholder(icon: Icons.hide_image_outlined);
-                        }
-                        // v2.9.14：Image.network → 磁盘缓存组件（磁盘命中后
-                        // 预览器打开秒显；fit contain 保持整图可见不变）
-                        return PostNetworkImage(
-                          url: url,
-                          fit: BoxFit.contain,
-                          width: double.infinity,
-                          height: double.infinity,
-                        );
-                      },
+        // 下滑跟手位移：仅拖拽容器局部重建（ValueListenableBuilder）
+        child: ValueListenableBuilder<double>(
+          valueListenable: _dragN,
+          builder: (context, drag, _) {
+            final double fade = (1 - min(drag, 300) / 300).clamp(0.3, 1.0);
+            return AnimatedContainer(
+              duration: drag == 0 ? const Duration(milliseconds: 180) : Duration.zero,
+              curve: Curves.easeOut,
+              transform: Matrix4.translationValues(0, drag, 0),
+              color: Colors.black.withValues(alpha: fade.clamp(0.0, 1.0)),
+              child: Stack(children: [
+                // v2.9.14：allowImplicitScrolling 保活 ±1 页（治②离屏销毁重建，
+                // 滑回不再闪）；onPageChanged 零 setState，图片区不随翻页 rebuild
+                PageView.builder(
+                  controller: _pageCtrl,
+                  itemCount: widget.count,
+                  allowImplicitScrolling: true,
+                  onPageChanged: (i) {
+                    _pageIndex = i;
+                    _indexN.value = i;
+                    _transform.value = Matrix4.identity();
+                    _zoomed = false;
+                    _dragN.value = 0;
+                    _precacheAround(i);
+                  },
+                  itemBuilder: (_, i) => Center(
+                    child: InteractiveViewer(
+                      transformationController: _transform,
+                      minScale: 1.0,
+                      maxScale: 4.0,
+                      onInteractionStart: (_) => _zoomed = _scale > 1.05,
+                      child: GestureDetector(
+                        onDoubleTapDown: (d) => _doubleTapDetails = d,
+                        onDoubleTap: _onDoubleTap,
+                        // URL 预取完成后直接取索引用（无 FutureBuilder，
+                        // 重建不再回 waiting 占位——治③）；URL 未到位显示
+                        // 纯黑占位（与查看器背景一致，空帧不可见）
+                        child: ValueListenableBuilder<List<String?>>(
+                          valueListenable: _urlsN,
+                          builder: (context, urls, _) {
+                            final String? url = urls[i];
+                            if (url == null) {
+                              return const ColoredBox(color: Colors.black);
+                            }
+                            return PostNetworkImage(
+                              url: url,
+                              fit: BoxFit.contain,
+                              width: double.infinity,
+                              height: double.infinity,
+                              viewerMode: true, // 占位纯黑 + 无 fadeIn
+                            );
+                          },
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-            // 顶部：页码 + 关闭
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(children: [
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white70),
-                    onPressed: () => Navigator.of(context).pop(),
+                // 顶部：页码（ValueNotifier 局部刷新，不触发图片区）+ 关闭
+                SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Row(children: [
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      Expanded(
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _indexN,
+                          builder: (context, idx, _) => Text(
+                            '${idx + 1} / ${widget.count}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: AppColors.textTertiary, fontSize: 13),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 48),
+                    ]),
                   ),
-                  Expanded(
-                    child: Text(
-                      '${_index + 1} / ${widget.count}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: AppColors.textTertiary, fontSize: 13),
-                    ),
-                  ),
-                  const SizedBox(width: 48),
-                ]),
-              ),
-            ),
-          ]),
+                ),
+              ]),
+            );
+          },
         ),
       ),
     );
   }
 }
 
-/// 预览器内占位图（深海底色 + 图标，与 App 主题一致）
+/// 缩略图占位图（深海底色 + 图标，与 App 主题一致）
+/// 供 SignedImageThumb 使用；查看器大图区占位已改纯黑（治滑动闪烁）
 class _ViewerPlaceholder extends StatelessWidget {
   const _ViewerPlaceholder({required this.icon});
   final IconData icon;
