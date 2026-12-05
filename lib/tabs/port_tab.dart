@@ -840,6 +840,8 @@ class _CloudCard extends StatelessWidget {
                   PostImageGrid(
                     postId: post.postId,
                     keys: post.coverKeys,
+                    authorUid: post.author.uid,
+                    authorNickname: post.author.nickname,
                     padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
                   ),
                 // 正文（单列时间线：不截断，完整展示）

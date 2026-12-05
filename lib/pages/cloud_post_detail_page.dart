@@ -494,6 +494,8 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
                 PostImageGrid(
                   postId: _post.postId,
                   keys: _post.coverKeys,
+                  authorUid: _post.author.uid,
+                  authorNickname: _post.author.nickname,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 ),
               Padding(

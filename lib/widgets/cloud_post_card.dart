@@ -114,6 +114,8 @@ class CloudPostCard extends StatelessWidget {
                     child: PostImageGrid(
                       postId: post.postId,
                       keys: post.coverKeys,
+                      authorUid: post.author.uid,
+                      authorNickname: post.author.nickname,
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
                     ),
                   ),

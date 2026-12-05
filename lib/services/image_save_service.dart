@@ -5,33 +5,35 @@ import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 
-import 'cloud_api.dart';
-
 /// 查看器「保存图片到相册」服务（水印合成 + gal 入库）
 ///
-/// 流程（每次保存全走一遍，禁止任何缓存快照）：
+/// 流程：
 ///   1. 下载原图（渲染 URL 已被 MediaSignCache 剥签名，ESA 直链可公开下载；
 ///      磁盘缓存副本被降采样到 1080px，不用缓存文件，保原画质）
-///   2. 实时 GET /api/user/me 取最新昵称（不读本地 Captain 快照——
-///      用户改昵称后下次保存自动跟随新昵称）
+///   2. 用调用方传入的发帖人信息（uid + 昵称）计算水印显示名——
+///      昵称由帖子列表/详情接口实时下发，禁止在查看器内 fetchMe 反推保存人
 ///   3. dart:ui Canvas 合成右下角水印（TextPainter 系统字体渲染，
 ///      支持中文；image 包位图字体不支持 CJK，不可用）
 ///   4. Gal.putImageBytes 存相册（相册只有带水印版，无水印原图不落盘）
 ///
-/// 水印规则：
-///   - 文本 =「大蓝海 · 最新昵称」；昵称为空（从未设置）→「大蓝海 · 船长+uid」
-///     （库里无「是否改过昵称」标记，后端空串清洗为 null，与 displayName 同口径）
+/// 水印规则（固定溯源发帖人，与保存人无关）：
+///   - 文本 =「大蓝海 · 发帖人昵称」；发帖人昵称为空（未设置）→「大蓝海 · 船长+发帖人uid」
 ///   - 位置右下角，小字号半透明白 + 轻描边，深浅底图均可见，不遮主体
-///   - 游客（fetchMe 失败）降级「大蓝海 · 游客」——查看器匿名态可进，保底不中断
 class ImageSaveService {
   ImageSaveService._();
 
   /// 水印间隔号与固定前缀
   static const String _brandPrefix = '大蓝海';
 
-  /// 下载 + 实时昵称 + 水印合成 + 存相册。
+  /// 下载 + 发帖人水印合成 + 存相册。
+  /// [posterUid] 发帖人 uid（必填）；[posterNickname] 发帖人当前昵称（可空，
+  /// 由调用方从帖子数据传入的最新值，空/全空白回退「船长+uid」）。
   /// 成功返回 null；失败返回用户可读的错误消息（调用方直接 Toast）。
-  static Future<String?> saveWithWatermark(String url) async {
+  static Future<String?> saveWithWatermark(
+    String url, {
+    required int posterUid,
+    required String? posterNickname,
+  }) async {
     // 1. 下载原图
     final http.Response resp;
     try {
@@ -45,13 +47,15 @@ class ImageSaveService {
       return '图片下载失败，请稍后重试';
     }
 
-    // 2. 实时取最新昵称（失败不中断保存，降级「游客」）
-    final String nickname = await _latestNickname();
+    // 2. 发帖人显示名（昵称 trim 非空 → 原样；空 → 船长+uid）
+    final String nick = (posterNickname ?? '').trim();
+    final String displayName = nick.isNotEmpty ? nick : '船长$posterUid';
 
     // 3. 合成水印（PNG 无损，水印小字不显压缩痕迹）
     final Uint8List watermarked;
     try {
-      watermarked = await _compose(resp.bodyBytes, '$_brandPrefix · $nickname');
+      watermarked =
+          await _compose(resp.bodyBytes, '$_brandPrefix · $displayName');
     } catch (_) {
       return '图片处理失败，请稍后重试';
     }
@@ -76,19 +80,6 @@ class ImageSaveService {
       }
     } catch (_) {
       return '保存失败，请稍后重试';
-    }
-  }
-
-  /// 实时读取当前登录用户最新昵称（禁止本地缓存快照）：
-  /// 昵称非空 → 当前昵称（用户改过即最新值）；空 → 船长+uid（默认态）。
-  /// fetchMe 失败（游客/网络）→「游客」保底。
-  static Future<String> _latestNickname() async {
-    try {
-      final me = await CloudApi.instance.fetchMe();
-      final String nick = me.nickname.trim();
-      return nick.isNotEmpty ? nick : '船长${me.id}';
-    } catch (_) {
-      return '游客';
     }
   }
 

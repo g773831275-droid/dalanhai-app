@@ -26,22 +26,35 @@ import 'net_image.dart';
 
 /// 帖子多图网格：1 图全宽 / 2 图并排 / 3 图一行三张 / 4 图田字格
 /// [keys] 为全部附件 key（决定数量）；网格内最多渲染 4 张，预览器可看全部
+/// [authorUid]/[authorNickname] 发帖人信息（长按保存水印溯源用，昵称可空）：
+/// 必须由调用方从帖子数据传入（后端实时下发），查看器内不反推作者
 class PostImageGrid extends StatelessWidget {
   const PostImageGrid({
     super.key,
     required this.postId,
     required this.keys,
+    required this.authorUid,
+    required this.authorNickname,
     this.spacing = 4,
     this.padding = EdgeInsets.zero,
   });
 
   final int postId;
   final List<String> keys;
+  final int authorUid;
+  final String? authorNickname;
   final double spacing;
   final EdgeInsetsGeometry padding;
 
   void _open(BuildContext context, int index) {
-    showImageViewer(context, postId: postId, count: keys.length, initialIndex: index);
+    showImageViewer(
+      context,
+      postId: postId,
+      count: keys.length,
+      initialIndex: index,
+      authorUid: authorUid,
+      authorNickname: authorNickname,
+    );
   }
 
   Widget _cell(BuildContext context, int index, {double radius = 10}) {
@@ -173,28 +186,46 @@ class _SignedImageThumbState extends State<SignedImageThumb> {
 // ══════════════════════════════════════════════════════════
 
 /// 唤起全屏大图预览（透明路由，黑色渐入）
+/// [authorUid]/[authorNickname] 发帖人信息（保存水印溯源用，由调用方传入）
 Future<void> showImageViewer(
   BuildContext context, {
   required int postId,
   required int count,
   int initialIndex = 0,
+  required int authorUid,
+  required String? authorNickname,
 }) {
   return Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
     opaque: false,
     transitionDuration: const Duration(milliseconds: 200),
     reverseTransitionDuration: const Duration(milliseconds: 150),
-    pageBuilder: (_, _, _) =>
-        _ImageViewerPage(postId: postId, count: count, initialIndex: initialIndex),
+    pageBuilder: (_, _, _) => _ImageViewerPage(
+      postId: postId,
+      count: count,
+      initialIndex: initialIndex,
+      authorUid: authorUid,
+      authorNickname: authorNickname,
+    ),
     transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
   ));
 }
 
 class _ImageViewerPage extends StatefulWidget {
-  const _ImageViewerPage({required this.postId, required this.count, required this.initialIndex});
+  const _ImageViewerPage({
+    required this.postId,
+    required this.count,
+    required this.initialIndex,
+    required this.authorUid,
+    required this.authorNickname,
+  });
 
   final int postId;
   final int count;
   final int initialIndex;
+
+  /// 发帖人信息（保存图片水印溯源用；昵称可空，空回退「船长+uid」）
+  final int authorUid;
+  final String? authorNickname;
 
   @override
   State<_ImageViewerPage> createState() => _ImageViewerPageState();
@@ -363,7 +394,11 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
       return;
     }
     _savingN.value = true;
-    final String? error = await ImageSaveService.saveWithWatermark(url);
+    final String? error = await ImageSaveService.saveWithWatermark(
+      url,
+      posterUid: widget.authorUid,
+      posterNickname: widget.authorNickname,
+    );
     _savingN.value = false;
     if (!mounted) return;
     if (error == null) {
