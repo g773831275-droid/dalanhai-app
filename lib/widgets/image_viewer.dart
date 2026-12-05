@@ -3,8 +3,10 @@ import 'dart:math';
 import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../services/image_save_service.dart';
 import '../services/media_sign_cache.dart';
 import '../theme/colors.dart';
+import 'alert_toast.dart';
 import 'net_image.dart';
 
 /// v2.9.4 港口多图流式布局 + 全屏大图预览器（自研，零第三方依赖）
@@ -15,6 +17,7 @@ import 'net_image.dart';
 ///   PageView 左右切换同组全部图片（含卡片未展示的）；
 ///   InteractiveViewer 捏合缩放 + 双击放大/还原；
 ///   单指下滑跟手关闭（未放大时），缩放状态下正常平移图片；
+///   长按弹出「保存图片 / 取消」（保存前叠加昵称水印，见 ImageSaveService）；
 ///   加载复用 MediaSignCache 时效签名链路，失败统一占位图。
 
 // ══════════════════════════════════════════════════════════
@@ -213,6 +216,8 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
   final ValueNotifier<double> _dragN = ValueNotifier<double>(0);
   bool _closing = false; // 下滑关闭已触发（双指多路 up/cancel 防重入）
   int _pageIndex = 0; // 手势逻辑用（非 UI），同步自 onPageChanged
+  // 保存中遮罩开关（下载+水印合成+入库期间挡重复触发）
+  final ValueNotifier<bool> _savingN = ValueNotifier<bool>(false);
 
   @override
   void initState() {
@@ -253,6 +258,7 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
     _urlsN.dispose();
     _indexN.dispose();
     _dragN.dispose();
+    _savingN.dispose();
     _pageCtrl.dispose();
     _transform.dispose();
     super.dispose();
@@ -298,6 +304,72 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
     if (d > 130) {
       _closing = true;
       Navigator.of(context).pop();
+    }
+  }
+
+  // ── 长按保存图片 ──────────────────────────────────────────
+  // 与双击缩放（双击识别器）、下滑关闭（Listener 裸指针）、横滑切页
+  // （PageView 拖拽）手势互不冲突：长按是独立识别器，按住不动才触发。
+
+  void _showSaveSheet() {
+    final String? url = _urlsN.value[_pageIndex];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0B1220),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext sheetCtx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.save_alt_outlined, color: Color(0xFFEAF2FF)),
+                title: const Text(
+                  '保存图片',
+                  style: TextStyle(color: Color(0xFFEAF2FF), fontSize: 16),
+                ),
+                subtitle: const Text(
+                  '保存的图片带水印',
+                  style: TextStyle(color: AppColors.textHint, fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  _saveImage(url);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.close, color: AppColors.textSecondary),
+                title: const Text(
+                  '取消',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 16),
+                ),
+                onTap: () => Navigator.of(sheetCtx).pop(),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _saveImage(String? url) async {
+    if (_savingN.value) return; // 防重复触发
+    if (url == null) {
+      // URL 未到位（图未加载完/签名失败）——不给保存入口走失败路径
+      showAlertToast(context, '图片未加载完成，无法保存');
+      return;
+    }
+    _savingN.value = true;
+    final String? error = await ImageSaveService.saveWithWatermark(url);
+    _savingN.value = false;
+    if (!mounted) return;
+    if (error == null) {
+      showSuccessToast(context, '已保存到相册');
+    } else {
+      showAlertToast(context, error);
     }
   }
 
@@ -347,6 +419,7 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
                       child: GestureDetector(
                         onDoubleTapDown: (d) => _doubleTapDetails = d,
                         onDoubleTap: _onDoubleTap,
+                        onLongPress: _showSaveSheet,
                         // URL 预取完成后直接取索引用（无 FutureBuilder，
                         // 重建不再回 waiting 占位——治③）；URL 未到位显示
                         // 纯黑占位（与查看器背景一致，空帧不可见）
@@ -369,6 +442,49 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
                       ),
                     ),
                   ),
+                ),
+                // 保存中遮罩：下载+合成+入库期间居中小胶囊，挡重复触发
+                ValueListenableBuilder<bool>(
+                  valueListenable: _savingN,
+                  builder: (context, saving, _) {
+                    if (!saving) return const SizedBox.shrink();
+                    return Positioned.fill(
+                      child: ColoredBox(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0B1220),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                  color: Colors.white24, width: 1),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Color(0xFFEAF2FF)),
+                                ),
+                                SizedBox(width: 12),
+                                Text(
+                                  '正在保存…',
+                                  style: TextStyle(
+                                      color: Color(0xFFEAF2FF),
+                                      fontSize: 14),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 // 顶部：页码（ValueNotifier 局部刷新，不触发图片区）+ 关闭
                 SafeArea(

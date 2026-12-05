@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- v2.9.13 bug1a：私信本地通知（Android 13+ 运行时请求，低版本自动授予） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- 查看器保存图片：gal 在 API 30+ 走 MediaStore 免权限；
+         API 29 及以下需要存储写权限（maxSdkVersion=29，新版本不申请） -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"/>
     <application
         android:label="大蓝海"
         android:name="${applicationName}"

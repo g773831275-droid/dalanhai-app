@@ -78,6 +78,11 @@ dependencies:
   # in_app_purchase iOS 平台实现（StoreKit2 为默认实现，无需 enableStoreKit1 回退）
   in_app_purchase_storekit: ^0.4.17
 
+  # 查看器长按保存图片（带水印合成后存系统相册）。gal 3.0.1 活跃维护：
+  # Android API 30+ 走 MediaStore 免权限 / 29 及以下自动请求存储权限；
+  # iOS 仅需 NSPhotoLibraryAddUsageDescription；GalException 类型化错误
+  gal: ^3.0.1
+
   # v2.9.13 bug1a：私信本地通知（前台横幅/后台通知；Android 13+ 需运行时权限）
   flutter_local_notifications: ^19.0.0
   cached_network_image_ce: ^4.13.2

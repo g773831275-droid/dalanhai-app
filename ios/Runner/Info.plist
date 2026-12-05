@@ -32,6 +32,8 @@
 	<string>拍摄照片用于设置头像和发布航海日志</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择照片用于设置头像和发布航海日志</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存航海日志图片到相册（保存的图片带水印）</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

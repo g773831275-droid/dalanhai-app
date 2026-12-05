@@ -14,12 +14,32 @@ void showAlertToast(
   String msg, {
   Duration duration = const Duration(milliseconds: 2500),
 }) {
+  _showAccentToast(context, msg, const Color(0xFFEF4444), duration);
+}
+
+/// 成功类反馈 Toast（查看器保存图片等「成功完成」提示）：
+/// 与 [showAlertToast] 同版式，绿色高亮，1600ms 自动消失
+void showSuccessToast(
+  BuildContext context,
+  String msg, {
+  Duration duration = const Duration(milliseconds: 1600),
+}) {
+  _showAccentToast(context, msg, const Color(0xFF34D399), duration);
+}
+
+void _showAccentToast(
+  BuildContext context,
+  String msg,
+  Color accent,
+  Duration duration,
+) {
   final OverlayState? overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
   late final OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (_) => _AlertToastView(
+    builder: (_) => _AccentToastView(
       message: msg,
+      accent: accent,
       duration: duration,
       onDismiss: () {
         if (entry.mounted) entry.remove();
@@ -29,22 +49,24 @@ void showAlertToast(
   overlay.insert(entry);
 }
 
-class _AlertToastView extends StatefulWidget {
-  const _AlertToastView({
+class _AccentToastView extends StatefulWidget {
+  const _AccentToastView({
     required this.message,
+    required this.accent,
     required this.duration,
     required this.onDismiss,
   });
 
   final String message;
+  final Color accent;
   final Duration duration;
   final VoidCallback onDismiss;
 
   @override
-  State<_AlertToastView> createState() => _AlertToastViewState();
+  State<_AccentToastView> createState() => _AccentToastViewState();
 }
 
-class _AlertToastViewState extends State<_AlertToastView> {
+class _AccentToastViewState extends State<_AccentToastView> {
   Timer? _timer;
 
   @override
@@ -75,7 +97,7 @@ class _AlertToastViewState extends State<_AlertToastView> {
             decoration: BoxDecoration(
               color: const Color(0xFF0B1220), // 高对比：不透明深底
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFEF4444), width: 1.2),
+              border: Border.all(color: widget.accent, width: 1.2),
               boxShadow: const [
                 BoxShadow(color: Color(0x99000000), blurRadius: 24, offset: Offset(0, 8)),
               ],
@@ -83,13 +105,19 @@ class _AlertToastViewState extends State<_AlertToastView> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.error_outline, color: Color(0xFFEF4444), size: 22),
+                Icon(
+                  widget.accent == const Color(0xFFEF4444)
+                      ? Icons.error_outline
+                      : Icons.check_circle_outline,
+                  color: widget.accent,
+                  size: 22,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     widget.message,
-                    style: const TextStyle(
-                      color: Color(0xFFEF4444), // 红色 #ef4444
+                    style: TextStyle(
+                      color: widget.accent,
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
                       height: 1.45,
