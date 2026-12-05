@@ -59,6 +59,14 @@ final StreamController<String> kPortFeedAlignSignal = StreamController<String>.b
 /// 自增值恒变，ValueNotifier 不会漏触发（与 kCloudFeedRefreshSignal 同款模式）。
 final ValueNotifier<int> kPortScrollTopSignal = ValueNotifier<int>(0);
 
+/// 双击底部导航「船长」Tab 的回顶信号（同港口交互同源推广）：
+/// app.dart 判定选中态二连击后 value++，CaptainTab 监听后 animateTo(0)。
+final ValueNotifier<int> kCaptainScrollTopSignal = ValueNotifier<int>(0);
+
+/// 双击「船长」Tab 的刷新信号：CaptainTab 监听后
+/// Future.wait([_loadProfile(), _loadPosts()])（与下拉 RefreshIndicator 完全同源）。
+final ValueNotifier<int> kCaptainRefreshSignal = ValueNotifier<int>(0);
+
 class CloudFeedLoader extends ChangeNotifier {
   CloudFeedLoader({this.pageSize = 10});
 

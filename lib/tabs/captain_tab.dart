@@ -92,6 +92,27 @@ class _CaptainTabState extends State<CaptainTab> {
     kPostDeletedSignal.addListener(_onPostDeleted);
     // 详情页发评论/删评论 → 全局信号 → 重拉日志列表（评论计数对齐）
     kCommentCountChangedSignal.addListener(_onCommentCountChanged);
+    // 双击底部「船长」Tab（app.dart 发信号）→ 回顶 + 刷新（与下拉同源拉取）
+    kCaptainScrollTopSignal.addListener(_onScrollTopSignal);
+    kCaptainRefreshSignal.addListener(_onDoubleTapRefresh);
+  }
+
+  /// 双击船长 Tab 回顶：平滑滚回页面顶部。
+  /// 控制器无附着或已在顶部 → 静默跳过；刷新由 kCaptainRefreshSignal 独立触发。
+  void _onScrollTopSignal() {
+    if (!_scrollCtrl.hasClients) return;
+    if (_scrollCtrl.offset <= 0) return; // 已在顶部：只刷新，不重复动画
+    _scrollCtrl.animateTo(
+      0,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
+  }
+
+  /// 双击船长 Tab 刷新：与下拉 RefreshIndicator 完全同源的拉取组合
+  /// （简介/统计 + 日志列表并行），异常各自内部兜底不抛出。
+  Future<void> _onDoubleTapRefresh() async {
+    await Future.wait([_loadProfile(), _loadPosts()]);
   }
 
   void _onCommentCountChanged() {
@@ -124,6 +145,8 @@ class _CaptainTabState extends State<CaptainTab> {
     FollowState.instance.removeListener(_onStoreChanged);
     kPostDeletedSignal.removeListener(_onPostDeleted);
     kCommentCountChangedSignal.removeListener(_onCommentCountChanged);
+    kCaptainScrollTopSignal.removeListener(_onScrollTopSignal);
+    kCaptainRefreshSignal.removeListener(_onDoubleTapRefresh);
     _scrollCtrl.dispose();
     super.dispose();
   }

@@ -14,7 +14,8 @@ import 'tabs/bazaar_tab.dart';
 import 'tabs/captain_tab.dart';
 import 'pages/composer_page.dart';
 import 'pages/auth_page.dart';
-import 'services/cloud_feed.dart' show kPortScrollTopSignal, kCloudFeedRefreshSignal;
+import 'services/cloud_feed.dart'
+    show kPortScrollTopSignal, kCloudFeedRefreshSignal, kCaptainScrollTopSignal, kCaptainRefreshSignal;
 
 /// 全局 Tab 切换通道（登录成功等场景跨页跳转用：appTabIndex.value = 3 → 船长）
 final ValueNotifier<int> appTabIndex = ValueNotifier<int>(0);
@@ -239,8 +240,22 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
         return; // 已选中，无需切页
       }
       _lastPortTapAt = now;
+    } else if (i == 3 && _tabIndex == 3) {
+      // 双击「船长」Tab（与港口同源交互，判定层/间隔/消费语义完全一致）：
+      // 回顶走 kCaptainScrollTopSignal；刷新走 kCaptainRefreshSignal
+      // （CaptainTab 监听 → 与下拉 RefreshIndicator 同源的 Future.wait 拉取）
+      final DateTime now = DateTime.now();
+      final DateTime? last = _lastCaptainTapAt;
+      if (last != null && now.difference(last).inMilliseconds <= 300) {
+        _lastCaptainTapAt = null;
+        kCaptainScrollTopSignal.value++;
+        kCaptainRefreshSignal.value++;
+        return;
+      }
+      _lastCaptainTapAt = now;
     } else {
       _lastPortTapAt = null; // 切走/切进其他 Tab → 作废残留判定窗口
+      _lastCaptainTapAt = null;
     }
 
     // v2.9.3 修复：统一走 appTabIndex（单一向源）。
@@ -252,6 +267,9 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
 
   /// 港口双击判定窗口（上一次选中态点击港口的时间戳；null = 窗口外）
   DateTime? _lastPortTapAt;
+
+  /// 船长双击判定窗口（与港口平行，互不干扰）
+  DateTime? _lastCaptainTapAt;
 
   Future<void> _onCompose() async {
     // 根层 State 的 context 在 MaterialApp 外部（Navigator/ScaffoldMessenger
