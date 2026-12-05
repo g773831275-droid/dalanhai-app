@@ -14,6 +14,7 @@ import 'tabs/bazaar_tab.dart';
 import 'tabs/captain_tab.dart';
 import 'pages/composer_page.dart';
 import 'pages/auth_page.dart';
+import 'services/cloud_feed.dart' show kPortScrollTopSignal, kCloudFeedRefreshSignal;
 
 /// 全局 Tab 切换通道（登录成功等场景跨页跳转用：appTabIndex.value = 3 → 船长）
 final ValueNotifier<int> appTabIndex = ValueNotifier<int>(0);
@@ -222,12 +223,35 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
       Navigator.of(navCtx).push(MaterialPageRoute(builder: (_) => const AuthPage()));
       return;
     }
+
+    // 双击「港口」Tab（航海志 2026-12-04 清辉提议，借鉴 X/Twitter）：
+    // 已选中状态下 ≤300ms 内第二次点击 → 平滑回顶 + 重拉列表（两者并行）。
+    // 判定只在导航回调层（唯一同时持有点击事件与选中态的地方）；
+    // 回顶/刷新经全局信号下发，PortTab 监听自处理（页面层收不到选中态重复点击）。
+    // 未选中点击 / 选中态单次点击 → 只走下方原有切换逻辑，不回顶不刷新。
+    if (i == 1 && _tabIndex == 1) {
+      final DateTime now = DateTime.now();
+      final DateTime? last = _lastPortTapAt;
+      if (last != null && now.difference(last).inMilliseconds <= 300) {
+        _lastPortTapAt = null; // 消费本次双击，防三击被拆成两次双击
+        kPortScrollTopSignal.value++; // PortTab 监听 → animateTo(0)（顶部/无附着静默跳过）
+        kCloudFeedRefreshSignal.value++; // PortTab 既有监听 → _refreshCloud()
+        return; // 已选中，无需切页
+      }
+      _lastPortTapAt = now;
+    } else {
+      _lastPortTapAt = null; // 切走/切进其他 Tab → 作废残留判定窗口
+    }
+
     // v2.9.3 修复：统一走 appTabIndex（单一向源）。
     // 旧实现只 setState(_tabIndex) 不写 appTabIndex → 两者脱钩：
     // 底部点过闹市后 appTabIndex 仍是旧值，composer 再设 appTabIndex=1
     // 会因"值未变"不触发通知 → 第二次发帖永远切不回港口
     appTabIndex.value = i; // _onAppTabIndexChanged 监听后统一 setState
   }
+
+  /// 港口双击判定窗口（上一次选中态点击港口的时间戳；null = 窗口外）
+  DateTime? _lastPortTapAt;
 
   Future<void> _onCompose() async {
     // 根层 State 的 context 在 MaterialApp 外部（Navigator/ScaffoldMessenger

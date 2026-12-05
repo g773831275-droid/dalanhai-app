@@ -52,6 +52,8 @@ class _PortTabState extends State<PortTab> {
     _locateSub = kFeedLocatePostSignal.stream.listen(_onLocateSignal);
     // 岛屿页入口发帖成功（ComposerPage 写入岛 key）→ 切顶部岛屿分类
     kPortIslandFilterSignal.addListener(_onExternalFilter);
+    // 双击底部「港口」Tab（app.dart 发信号）→ 平滑回顶（刷新走 kCloudFeedRefreshSignal）
+    kPortScrollTopSignal.addListener(_onScrollTopSignal);
     // 底部发布入口（ComposerPage 发帖子主岛 id，''=无岛标签）→ 分类对齐
     _alignSub = kPortFeedAlignSignal.stream.listen(_onFeedAlign);
   }
@@ -89,6 +91,19 @@ class _PortTabState extends State<PortTab> {
     _refreshCloud();
   }
 
+  /// 双击「港口」Tab 回顶（v2.9.x 航海志反馈）：平滑滚回列表顶部。
+  /// 控制器无附着（种子/错误态分支）或已在顶部 → 静默跳过，不报错；
+  /// 刷新由 kCloudFeedRefreshSignal 独立触发，与本动画并行互不阻塞。
+  void _onScrollTopSignal() {
+    if (!_feedCtrl.hasClients) return;
+    if (_feedCtrl.offset <= 0) return; // 已在顶部：只刷新，不重复动画
+    _feedCtrl.animateTo(
+      0,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
+  }
+
   /// 定位信号入口（v2.9.3 修复 Bug1）：**无条件覆盖 pendingPostId**，
   /// _locating 不拦截流事件、不丢弃新帖 id —— 永远保存最新待定位帖子。
   /// 消费时机：composer 同时发的 kCloudFeedRefreshSignal 触发刷新，
@@ -104,6 +119,7 @@ class _PortTabState extends State<PortTab> {
   void dispose() {
     kCloudFeedRefreshSignal.removeListener(_onExternalRefresh);
     kPortIslandFilterSignal.removeListener(_onExternalFilter);
+    kPortScrollTopSignal.removeListener(_onScrollTopSignal);
     _alignSub?.cancel();
     _locateSub?.cancel(); // 页面销毁取消订阅，防内存泄漏
     _feedCtrl.dispose();

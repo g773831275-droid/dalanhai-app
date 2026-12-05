@@ -53,6 +53,12 @@ final ValueNotifier<String> kPortIslandFilterSignal = ValueNotifier<String>('');
 /// 用 broadcast Stream：连续发同标签帖每次都是独立事件（ValueNotifier 同值不通知会漏）。
 final StreamController<String> kPortFeedAlignSignal = StreamController<String>.broadcast();
 
+/// 双击底部导航「港口」Tab 的回顶信号（v2.9.x 航海志反馈）：
+/// app.dart _onTabSelected 判定选中态下 ≤300ms 二连击后 value++，
+/// PortTab 监听后 animateTo(0) 平滑回顶（刷新走 kCloudFeedRefreshSignal，两者并行）。
+/// 自增值恒变，ValueNotifier 不会漏触发（与 kCloudFeedRefreshSignal 同款模式）。
+final ValueNotifier<int> kPortScrollTopSignal = ValueNotifier<int>(0);
+
 class CloudFeedLoader extends ChangeNotifier {
   CloudFeedLoader({this.pageSize = 10});
 
