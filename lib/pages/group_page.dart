@@ -9,6 +9,7 @@ import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../services/chat_image_service.dart';
 import '../services/chat_link_util.dart';
+import '../services/sticker_manifest.dart';
 import '../services/media_sign_cache.dart';
 import '../data/group_message_db.dart';
 import '../widgets/keyboard_dismiss.dart';
@@ -57,6 +58,8 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   int? _hlMsgId;
   // v2.9.16 阶段4 仅自己可见删除：本地隐藏 msg_id 集合（轮询合并过滤，防复活）
   Set<int> _hiddenIds = <int>{};
+  // v2.9.16 阶段6 表情选择器当前分组 tab
+  int _stickerTab = 0;
   final _scrollCtrl = ScrollController();
   final List<CloudGroupMessage> _msgs = [];
   CloudGroupInfo? _info;
@@ -240,6 +243,145 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
         await GroupMessageDb.instance
             .hideMessage(_myUid, m.msgId, widget.groupId);
       } catch (_) {}
+    }
+  }
+
+  /// 阶段6 表情选择器：顶部分组 tab（日常/航海/emoji）+ 网格平铺；
+  /// sticker tap 即发送（单气泡一张表情不混文字）；emoji tap 发单字符文字消息
+  Widget _buildStickerPanel() {
+    return Container(
+      height: 240,
+      decoration: const BoxDecoration(
+        color: AppColors.abyss,
+        border: Border(top: BorderSide(color: AppColors.cardBorder)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              for (int i = 0; i < kStickerPacks.length + 1; i++)
+                GestureDetector(
+                  onTap: () => setState(() => _stickerTab = i),
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Text(
+                      i < kStickerPacks.length
+                          ? kStickerPacks[i].title
+                          : '😀 Emoji',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: _stickerTab == i
+                            ? AppColors.gold
+                            : AppColors.textHint,
+                        fontWeight: _stickerTab == i
+                            ? FontWeight.w700
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          Expanded(
+            child: _stickerTab < kStickerPacks.length
+                ? GridView.count(
+                    crossAxisCount: 5,
+                    childAspectRatio: 1.2,
+                    padding: const EdgeInsets.all(8),
+                    children: kStickerPacks[_stickerTab]
+                        .items
+                        .map((StickerItem it) => GestureDetector(
+                              onTap: () => _sendSticker(kStickerPacks[_stickerTab], it),
+                              behavior: HitTestBehavior.opaque,
+                              child: Center(
+                                  child: Image.asset(it.assetPath,
+                                      width: 44, height: 44)),
+                            ))
+                        .toList(),
+                  )
+                : GridView.count(
+                    crossAxisCount: 8,
+                    padding: const EdgeInsets.all(8),
+                    children: kEmojiPageChars
+                        .map((String ch) => GestureDetector(
+                              onTap: () => _sendEmojiChar(ch),
+                              behavior: HitTestBehavior.opaque,
+                              child: Center(
+                                  child: Text(ch,
+                                      style: const TextStyle(fontSize: 24))),
+                            ))
+                        .toList(),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 阶段6 发送表情消息（乐观渲染回执替换，与文字同模式）
+  Future<void> _sendSticker(StickerPack pack, StickerItem item) async {
+    final tempId = -DateTime.now().millisecondsSinceEpoch;
+    final temp = CloudGroupMessage(
+      msgId: tempId,
+      groupId: widget.groupId,
+      senderUid: _myUid,
+      senderName: '我',
+      content: jsonEncode(
+          {'packageId': pack.packageId, 'stickerId': item.stickerId}),
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      msgType: 'sticker',
+    );
+    setState(() => _msgs.add(temp));
+    _scrollToBottom();
+    try {
+      final sent = await _api
+          .sendGroupSticker(widget.groupId, pack.packageId, item.stickerId);
+      if (!mounted) return;
+      final int idx = _msgs.indexWhere((m) => m.msgId == tempId);
+      if (idx >= 0) setState(() => _msgs[idx] = sent);
+      if (_myUid > 0) {
+        try {
+          await GroupMessageDb.instance.upsertOne(_myUid, sent);
+        } catch (_) {}
+      }
+      _markRead();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _msgs.removeWhere((m) => m.msgId == tempId));
+      showAlertToast(context, '表情发送失败，请稍后重试');
+    }
+  }
+
+  /// 阶段6 emoji 页：单字符按文字消息发送（乐观渲染）
+  Future<void> _sendEmojiChar(String ch) async {
+    final tempId = -DateTime.now().millisecondsSinceEpoch;
+    final temp = CloudGroupMessage(
+      msgId: tempId,
+      groupId: widget.groupId,
+      senderUid: _myUid,
+      senderName: '我',
+      content: ch,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    setState(() => _msgs.add(temp));
+    _scrollToBottom();
+    try {
+      final sent = await _api.sendGroupMessage(widget.groupId, ch);
+      if (!mounted) return;
+      final int idx = _msgs.indexWhere((m) => m.msgId == tempId);
+      if (idx >= 0) setState(() => _msgs[idx] = sent);
+      if (_myUid > 0) {
+        try {
+          await GroupMessageDb.instance.upsertOne(_myUid, sent);
+        } catch (_) {}
+      }
+      _markRead();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _msgs.removeWhere((m) => m.msgId == tempId));
+      showAlertToast(context, '发送失败，请检查网络后重试');
     }
   }
 
@@ -935,23 +1077,38 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
               ),
             ),
           ),
-          // v2.9.16 表情面板（阶段 6 占位：顶部分组 tab + 网格本期接入）
-          if (_showEmojiPanel)
-            Container(
-              height: 220,
-              decoration: const BoxDecoration(
-                color: AppColors.abyss,
-                border: Border(top: BorderSide(color: AppColors.cardBorder)),
-              ),
-              alignment: Alignment.center,
-              child: const Text(
-                '表情面板（阶段 6 接入）',
-                style: TextStyle(color: AppColors.textHint, fontSize: 13),
-              ),
-            ),
+          // v2.9.16 阶段6 表情选择器：仿微信/Line（顶部分组 tab + 网格平铺 + 原生 emoji 并入）
+          if (_showEmojiPanel) _buildStickerPanel(),
         ],
       ),
     );
+  }
+}
+
+/// v2.9.16 阶段6 表情气泡：单张表情 asset（随包 = 本地缓存命中），无文字混排
+class _StickerBody extends StatelessWidget {
+  final CloudGroupMessage msg;
+  const _StickerBody({required this.msg});
+
+  @override
+  Widget build(BuildContext context) {
+    final GroupStickerPayload? p = msg.stickerPayload;
+    final String? path = (p == null || p.packageId.isEmpty)
+        ? null
+        : stickerAssetPath(p.packageId, p.stickerId);
+    Widget placeholder() => Container(
+          width: 88,
+          height: 66,
+          alignment: Alignment.center,
+          child: const Text('[表情]',
+              style: TextStyle(fontSize: 12, color: AppColors.textHint)),
+        );
+    if (path == null) return placeholder();
+    return Image.asset(path,
+        width: 88,
+        height: 88,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => placeholder());
   }
 }
 
@@ -1045,7 +1202,7 @@ class _MsgBubble extends StatelessWidget {
         // .gc-bubble max-width:72%
         final maxBubbleWidth = constraints.maxWidth * 0.72;
 
-        // 消息体：text 直出 / image 三态体
+        // 消息体：text 直出 / image 三态体 / sticker 表情体
         final Widget body;
         if (msg.msgType == 'image') {
           body = _ImageMsgBody(
@@ -1054,6 +1211,8 @@ class _MsgBubble extends StatelessWidget {
             onRetry: onRetryImage,
             onRemove: onRemoveTempImage,
           );
+        } else if (msg.msgType == 'sticker') {
+          body = _StickerBody(msg: msg);
         } else {
           // 阶段5：文本含 http/https → 链接蓝色可点（白名单直开/非白名单弹窗）
           final TextStyle base = TextStyle(
@@ -1082,12 +1241,12 @@ class _MsgBubble extends StatelessWidget {
                 ],
               );
 
-        // 发送失败的图片：外层去掉金渐变气泡（视觉层级整体让给失败卡片）
+        // 图片/表情消息体：外层不加装饰边框（视觉层级一致）
+        final bool imgBody =
+            msg.msgType == 'image' || msg.msgType == 'sticker';
+        // 发送失败的图片：外层不再套金渐变（视觉层级让给失败卡片）
         final bool failedImage = msg.msgType == 'image' &&
             (GroupImagePayload.tryParse(msg.content)?.status == 'failed');
-        // 图片消息（含审核中/通过/失败）：外层不套装饰边框/描边/金渐变，
-        // 只保留自然圆角与阴影（v2.9.16 视觉修订三）
-        final bool imgBody = msg.msgType == 'image';
 
         if (mine) {
           // .gc-msg.mine bubble 在左，avatar 在右

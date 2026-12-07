@@ -1174,4 +1174,17 @@ class CloudApi {
         body: <String, dynamic>{}) as Map<String, dynamic>;
     return CloudGroupMessage.fromJson(data);
   }
+
+  /// v2.9.16 阶段6 发内置表情消息（只存 stickerId/packageId，不传图片字节）
+  Future<CloudGroupMessage> sendGroupSticker(
+      String groupId, String packageId, String stickerId,
+      {int? replyToMsgId}) async {
+    final data = await _request('POST', '/api/group/$groupId/msg',
+        body: <String, dynamic>{
+          'type': 'sticker',
+          'replyToMsgId': ?replyToMsgId,
+          'sticker': <String, dynamic>{'packageId': packageId, 'stickerId': stickerId},
+        }) as Map<String, dynamic>;
+    return CloudGroupMessage.fromJson(data);
+  }
 }

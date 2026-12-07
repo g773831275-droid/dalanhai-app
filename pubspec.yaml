@@ -133,6 +133,8 @@ flutter:
   assets:
     - assets/fonts/
     - assets/images/
+    - assets/stickers/pack_daily/
+    - assets/stickers/pack_sea/
 
   # 自定义字体
   fonts:

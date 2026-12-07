@@ -1065,6 +1065,37 @@ class CloudGroupMessage {
     if (msgType != 'image') return null;
     return GroupImagePayload.tryParse(content);
   }
+
+  /// sticker 消息 content 解析（msgType=='sticker' 时 content 为 JSON）。
+  GroupStickerPayload? get stickerPayload {
+    if (msgType != 'sticker') return null;
+    return GroupStickerPayload.tryParse(content);
+  }
+}
+
+/// v2.9.16 阶段6 表情消息体（服务端落库 JSON：{packageId, stickerId}，
+/// 只存 ID；渲染 asset 见 sticker_manifest.stickerAssetPath）
+class GroupStickerPayload {
+  const GroupStickerPayload({
+    required this.packageId,
+    required this.stickerId,
+  });
+
+  factory GroupStickerPayload.tryParse(String raw) {
+    try {
+      final j = jsonDecode(raw);
+      if (j is! Map<String, dynamic>) return const GroupStickerPayload(packageId: '', stickerId: '');
+      return GroupStickerPayload(
+        packageId: (j['packageId'] as String?) ?? '',
+        stickerId: (j['stickerId'] as String?) ?? '',
+      );
+    } catch (_) {
+      return const GroupStickerPayload(packageId: '', stickerId: '');
+    }
+  }
+
+  final String packageId;
+  final String stickerId;
 }
 
 /// v2.9.16 阶段2 引用回复摘要（服务端组装；missing/revoked 为降级定性）。
