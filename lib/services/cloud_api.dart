@@ -1125,9 +1125,13 @@ class CloudApi {
   }
 
   /// 发群文本消息（POST /api/group/:groupId/msg，风控审核）→ 返回完整消息回执
-  Future<CloudGroupMessage> sendGroupMessage(String groupId, String content) async {
+  Future<CloudGroupMessage> sendGroupMessage(String groupId, String content,
+      {int? replyToMsgId}) async {
     final data = await _request('POST', '/api/group/$groupId/msg',
-        body: <String, dynamic>{'content': content}) as Map<String, dynamic>;
+        body: <String, dynamic>{
+          'content': content,
+          'replyToMsgId': ?replyToMsgId,
+        }) as Map<String, dynamic>;
     return CloudGroupMessage.fromJson(data);
   }
 
@@ -1140,10 +1144,12 @@ class CloudApi {
     required int w,
     required int h,
     required String branch,
+    int? replyToMsgId,
   }) async {
     final data = await _request('POST', '/api/group/$groupId/msg',
         body: <String, dynamic>{
           'type': 'image',
+          'replyToMsgId': ?replyToMsgId,
           'image': <String, dynamic>{
             'key': key,
             'thumbKey': thumbKey,

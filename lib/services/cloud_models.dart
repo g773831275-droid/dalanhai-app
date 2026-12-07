@@ -1019,6 +1019,7 @@ class CloudGroupMessage {
     required this.createdAt,
     this.msgType = 'text',
     this.replyToMsgId,
+    this.replyTo,
     this.revokedAt,
   });
 
@@ -1038,6 +1039,9 @@ class CloudGroupMessage {
       msgType: (j['msgType'] as String?) ?? 'text',
       // v2.9.16 引用/撤回协议位（阶段 2/3 启用，旧消息恒 null）
       replyToMsgId: (j['replyToMsgId'] as num?)?.toInt(),
+      replyTo: j['replyTo'] == null
+          ? null
+          : ReplyDigest.fromJson(j['replyTo'] as Map<String, dynamic>),
       revokedAt: (j['revokedAt'] as num?)?.toInt(),
     );
   }
@@ -1052,6 +1056,7 @@ class CloudGroupMessage {
   final int createdAt;
   final String msgType; // text | image（v2.9.16）| sticker（阶段 6 留位）
   final int? replyToMsgId; // 被引用消息 id（阶段 2）
+  final ReplyDigest? replyTo; // 服务端组装的引用摘要（阶段 2；本地缓存消息为 null → 前端回查）
   final int? revokedAt; // 撤回时间戳，非空即已撤回（阶段 3）
 
   /// image 消息 content 解析（msgType=='image' 时 content 为 JSON）。
@@ -1060,6 +1065,44 @@ class CloudGroupMessage {
     if (msgType != 'image') return null;
     return GroupImagePayload.tryParse(content);
   }
+}
+
+/// v2.9.16 阶段2 引用回复摘要（服务端组装；missing/revoked 为降级定性）。
+/// 图片过期（thumbKey 404）由客户端签名加载失败判定，服务端不预判。
+class ReplyDigest {
+  const ReplyDigest({
+    required this.msgId,
+    this.senderName = '',
+    this.msgType = 'text',
+    this.excerpt = '',
+    this.thumbKey,
+    this.w = 0,
+    this.h = 0,
+    this.revoked = false,
+    this.missing = false,
+  });
+
+  factory ReplyDigest.fromJson(Map<String, dynamic> j) => ReplyDigest(
+        msgId: (j['msgId'] as num?)?.toInt() ?? 0,
+        senderName: (j['senderName'] as String?) ?? '',
+        msgType: (j['msgType'] as String?) ?? 'text',
+        excerpt: (j['excerpt'] as String?) ?? '',
+        thumbKey: j['thumbKey'] as String?,
+        w: (j['w'] as num?)?.toInt() ?? 0,
+        h: (j['h'] as num?)?.toInt() ?? 0,
+        revoked: (j['revoked'] as bool?) ?? false,
+        missing: (j['missing'] as bool?) ?? false,
+      );
+
+  final int msgId;
+  final String senderName;
+  final String msgType; // text | image
+  final String excerpt; // 文字摘要（前 50 字）
+  final String? thumbKey; // 图片引用块缩略图 key（不拉原图）
+  final int w;
+  final int h;
+  final bool revoked; // 原消息已撤回 → 「原消息已被撤回」
+  final bool missing; // 服务端查不到 → 「原消息已被删除」
 }
 
 /// v2.9.16 群聊图片消息体（服务端落库 JSON：{key, thumbKey, w, h, branch, expired}）

@@ -50,6 +50,10 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   // v2.9.16 输入栏改版：多行输入 + 表情面板切换（面板为阶段 6 占位）
   final _inputFocus = FocusNode();
   bool _showEmojiPanel = false;
+  // v2.9.16 阶段2 引用回复：引用条目标 / 气泡定位 key / 高亮闪烁 id
+  CloudGroupMessage? _replyTarget;
+  final Map<int, GlobalKey> _bubbleKeys = <int, GlobalKey>{};
+  int? _hlMsgId;
   final _scrollCtrl = ScrollController();
   final List<CloudGroupMessage> _msgs = [];
   CloudGroupInfo? _info;
@@ -113,6 +117,170 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
       _inputFocus.unfocus();
       setState(() => _showEmojiPanel = true);
     }
+  }
+
+  // ── v2.9.16 阶段2 引用回复 ─────────────────────────────────────────
+  /// 引用摘要解析：优先服务端 digest；本地缓存消息（无 digest）按
+  /// replyToMsgId 在内存列表回查重建（含 revoked/image 降级，查不到 → 已被删除）
+  ReplyDigest? _resolveReply(CloudGroupMessage m) {
+    if (m.replyTo != null) return m.replyTo;
+    final int? rid = m.replyToMsgId;
+    if (rid == null) return null;
+    final int idx = _msgs.indexWhere((x) => x.msgId == rid);
+    if (idx < 0) return ReplyDigest(msgId: rid, missing: true);
+    final CloudGroupMessage orig = _msgs[idx];
+    if (orig.revokedAt != null) {
+      return ReplyDigest(msgId: rid, revoked: true, senderName: orig.senderName);
+    }
+    if (orig.msgType == 'image') {
+      final GroupImagePayload? p = orig.imagePayload;
+      return ReplyDigest(
+        msgId: rid,
+        senderName: orig.senderName,
+        msgType: 'image',
+        thumbKey: p?.thumbKey,
+        w: p?.w ?? 0,
+        h: p?.h ?? 0,
+      );
+    }
+    return ReplyDigest(
+      msgId: rid,
+      senderName: orig.senderName,
+      msgType: 'text',
+      excerpt: orig.content,
+    );
+  }
+
+  /// 长按菜单（阶段2：引用回复；阶段3 撤回 / 阶段4 删除后续接入）
+  void _showMsgActions(CloudGroupMessage m) {
+    if (m.msgId < 0 || m.revokedAt != null) return; // 临时/已撤回无入口
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF101B2B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (BuildContext sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              leading: const Icon(Icons.reply, color: AppColors.gold),
+              title: const Text('引用回复',
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                setState(() => _replyTarget = m);
+                _inputFocus.requestFocus();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 输入框上方引用条：昵称 + 摘要（图片用 thumbKey 小缩略图 + [图片]，不拉原图）
+  Widget _buildQuoteBar() {
+    final CloudGroupMessage t = _replyTarget!;
+    final ReplyDigest d = _resolveReply(t) ?? ReplyDigest(msgId: t.msgId);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+      decoration: const BoxDecoration(
+        color: Color(0x59000000),
+        border: Border(left: BorderSide(color: AppColors.gold, width: 3)),
+        borderRadius: BorderRadius.horizontal(left: Radius.circular(4)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                if (d.msgType == 'image')
+                  FutureBuilder<String?>(
+                    future: d.thumbKey == null
+                        ? Future<String?>.value(null)
+                        : MediaSignCache.instance.urlForKey(d.thumbKey!),
+                    builder: (context, snap) {
+                      final url = snap.data;
+                      return Container(
+                        width: 26,
+                        height: 26,
+                        margin: const EdgeInsets.only(right: 6),
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: AppColors.card,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        alignment: Alignment.center,
+                        child: (url == null || url.isEmpty)
+                            ? const Text('图',
+                                style: TextStyle(
+                                    fontSize: 10, color: AppColors.textHint))
+                            : Image.network(url,
+                                width: 26,
+                                height: 26,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => const Text('图',
+                                    style: TextStyle(
+                                        fontSize: 10,
+                                        color: AppColors.textHint))),
+                      );
+                    },
+                  ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('引用 ${t.senderName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 11, color: AppColors.gold)),
+                      Text(
+                        d.msgType == 'image' ? '[图片]' : d.excerpt,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onTap: () => setState(() => _replyTarget = null),
+            behavior: HitTestBehavior.opaque,
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.close, size: 16, color: AppColors.textHint),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 点引用块：滚动定位原消息 + 高亮闪烁（两次短闪）
+  void _scrollToQuoted(int msgId) {
+    final BuildContext? ctx = _bubbleKeys[msgId]?.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(ctx,
+          duration: const Duration(milliseconds: 300), alignment: 0.3);
+    }
+    void set(bool v) {
+      if (!mounted) return;
+      setState(() => _hlMsgId = v ? msgId : null);
+    }
+
+    set(true);
+    Future<void>.delayed(const Duration(milliseconds: 350), () => set(false));
+    Future<void>.delayed(const Duration(milliseconds: 700), () => set(true));
+    Future<void>.delayed(const Duration(milliseconds: 1050), () => set(false));
   }
 
   Future<void> _init() async {
@@ -265,15 +433,20 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
       senderName: '我',
       content: text,
       createdAt: DateTime.now().millisecondsSinceEpoch,
+      replyToMsgId: _replyTarget?.msgId, // 引用：临时气泡经 resolver 回查渲染
     );
     setState(() => _msgs.add(temp));
     _scrollToBottom();
     try {
-      final sent = await _api.sendGroupMessage(widget.groupId, text);
+      final sent = await _api.sendGroupMessage(widget.groupId, text,
+          replyToMsgId: _replyTarget?.msgId);
       if (!mounted) return;
       final idx = _msgs.indexWhere((m) => m.msgId == tempId);
       if (idx >= 0) {
         setState(() => _msgs[idx] = sent); // 回执替换临时气泡
+      }
+      if (_replyTarget != null) {
+        setState(() => _replyTarget = null); // 发送成功清引用条
       }
       // 回执落库（含服务端 msg_id/created_at，保证退出重进不丢）
       if (_myUid > 0) {
@@ -362,7 +535,8 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
           thumbKey: keys.thumbKey,
           w: p.width,
           h: p.height,
-          branch: p.branch);
+          branch: p.branch,
+          replyToMsgId: _replyTarget?.msgId);
       if (!mounted) return;
       final idx = _msgs.indexWhere((m) => m.msgId == tempId);
       if (idx >= 0) {
@@ -370,6 +544,9 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
           _msgs[idx] = sent;
           _pendingImg.remove(tempId);
         });
+      }
+      if (_replyTarget != null) {
+        setState(() => _replyTarget = null); // 发送成功清引用条
       }
       // 回执落库（含服务端 msg_id，保证退出重进不丢）
       if (_myUid > 0) {
@@ -540,12 +717,35 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                                 style: const TextStyle(color: AppColors.textTertiary, fontSize: 13)),
                           ),
                         ),
-                      ..._msgs.map((m) => _MsgBubble(
-                            msg: m,
-                            mine: m.senderUid == _myUid,
-                            onRetryImage: _retryImage,
-                            onRemoveTempImage: _removeTempImage,
-                          )),
+                      ..._msgs.map((m) {
+                        final GlobalKey k =
+                            _bubbleKeys.putIfAbsent(m.msgId, () => GlobalKey());
+                        return GestureDetector(
+                          key: k,
+                          onLongPress: () => _showMsgActions(m),
+                          // 高亮闪烁：点引用块定位时短暂描边（透明描边占位防跳动）
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: _hlMsgId == m.msgId
+                                    ? AppColors.gold
+                                    : const Color(0x00000000),
+                                width: 2,
+                              ),
+                            ),
+                            child: _MsgBubble(
+                              msg: m,
+                              mine: m.senderUid == _myUid,
+                              reply: _resolveReply(m),
+                              onQuoteTap: _scrollToQuoted,
+                              onRetryImage: _retryImage,
+                              onRemoveTempImage: _removeTempImage,
+                            ),
+                          ),
+                        );
+                      }),
                     ],
                   ),
           ),
@@ -566,8 +766,13 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                 // v2.9.16 输入栏改版（参考微信/X）：
                 // [图片][多行输入框][表情][发送] —— 图标 32dp 固定、间距 8dp、
                 // 多行折行（1→4 行，上限内部滚动）、发送键固定底部不随增高变形
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // v2.9.16 阶段2 引用条：昵称 + 摘要（图片用 thumbKey 小缩略图）
+                    if (_replyTarget != null) _buildQuoteBar(),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     // 图片入口（32dp 视觉，选图 → 压缩 → 先审后发）
                     _InputIcon(
@@ -580,6 +785,14 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                                   color: AppColors.gold, strokeWidth: 2))
                           : const Icon(Icons.image_outlined,
                               size: 22, color: AppColors.gold),
+                    ),
+                    const SizedBox(width: 4),
+                    // 表情入口（32dp 视觉，弹/收表情面板，与软键盘互斥）
+                    _InputIcon(
+                      icon: _showEmojiPanel
+                          ? Icons.keyboard_alt_outlined
+                          : Icons.emoji_emotions_outlined,
+                      onTap: _toggleEmojiPanel,
                     ),
                     const SizedBox(width: 8),
                     // .gc-input flex:1 圆角18 半透黑底；多行自适应 1→4 行
@@ -619,14 +832,6 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    // 表情入口（32dp 视觉，弹/收表情面板，与软键盘互斥）
-                    _InputIcon(
-                      icon: _showEmojiPanel
-                          ? Icons.keyboard_alt_outlined
-                          : Icons.emoji_emotions_outlined,
-                      onTap: _toggleEmojiPanel,
-                    ),
-                    const SizedBox(width: 8),
                     // .gc-send 金色渐变按钮（固定尺寸随底部对齐，不随输入框增高变化）
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
@@ -653,6 +858,8 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
+                  ],
+                ),
                   ],
                 ),
               ),
@@ -694,7 +901,8 @@ class _InputIcon extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 4, left: 5, right: 5),
+        // bottom 7：图片/表情图标整体上移 ~3dp，中轴对齐发送键（视觉微调）
+        padding: const EdgeInsets.only(bottom: 7, left: 5, right: 5),
         child: SizedBox(width: 26, height: 26, child: Center(child: inner)),
       ),
     );
@@ -736,11 +944,15 @@ class _Avatar extends StatelessWidget {
 class _MsgBubble extends StatelessWidget {
   final CloudGroupMessage msg;
   final bool mine;
+  final ReplyDigest? reply; // 阶段2 引用摘要（parent 已解析，含本地回查）
+  final void Function(int msgId)? onQuoteTap; // 点引用块 → 定位高亮
   final Future<void> Function(int tempId)? onRetryImage;
   final void Function(int tempId)? onRemoveTempImage;
   const _MsgBubble({
     required this.msg,
     required this.mine,
+    this.reply,
+    this.onQuoteTap,
     this.onRetryImage,
     this.onRemoveTempImage,
   });
@@ -771,6 +983,18 @@ class _MsgBubble extends StatelessWidget {
             ),
           );
         }
+
+        // 阶段2：引用块嵌在气泡顶部（文字/图片通用）
+        final Widget content = (reply == null)
+            ? body
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _quoteBlock(),
+                  body,
+                ],
+              );
 
         // 发送失败的图片：外层去掉金渐变气泡（视觉层级整体让给失败卡片）
         final bool failedImage = msg.msgType == 'image' &&
@@ -810,7 +1034,7 @@ class _MsgBubble extends StatelessWidget {
                                 ),
                                 boxShadow: AppColors.cardShadow,
                               ),
-                    child: body,
+                    child: content,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -861,7 +1085,7 @@ class _MsgBubble extends StatelessWidget {
                                   Border.all(color: const Color(0x1AFFFFFF)),
                               boxShadow: AppColors.cardShadow,
                             ),
-                      child: body,
+                      child: content,
                     ),
                   ],
                 ),
@@ -872,6 +1096,79 @@ class _MsgBubble extends StatelessWidget {
       },
     );
   }
+  /// 阶段2 引用块：气泡顶部摘要条（左竖线样式），三降级：
+  /// 已撤回 → 「原消息已被撤回」；服务端查不到 → 「原消息已被删除」；
+  /// 图片过期（thumbKey 404/空）→ 「图片已过期」灰块，不拉原图。
+  /// 点击 → 定位滚动原消息并高亮（降级态不可点）
+  Widget _quoteBlock() {
+    final ReplyDigest r = reply!;
+    final Widget inner;
+    if (r.missing) {
+      inner = const Text('原消息已被删除',
+          style: TextStyle(fontSize: 12, color: Color(0xB3000000)));
+    } else if (r.revoked) {
+      inner = const Text('原消息已被撤回',
+          style: TextStyle(fontSize: 12, color: Color(0xB3000000)));
+    } else if (r.msgType == 'image') {
+      inner = FutureBuilder<String?>(
+        future: (r.thumbKey == null || r.thumbKey!.isEmpty)
+            ? Future<String?>.value(null)
+            : MediaSignCache.instance.urlForKey(r.thumbKey!),
+        builder: (context, snap) {
+          final url = snap.data;
+          if (url == null || url.isEmpty) return _quoteExpiredThumb();
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: Image.network(url,
+                    width: 26,
+                    height: 26,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => _quoteExpiredThumb()),
+              ),
+              const SizedBox(width: 6),
+              const Text('[图片]',
+                  style: TextStyle(fontSize: 12, color: Color(0xB3000000))),
+            ],
+          );
+        },
+      );
+    } else {
+      inner = Text(
+        '${r.senderName}:${r.excerpt}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 12, color: Color(0xB3000000)),
+      );
+    }
+    return GestureDetector(
+      onTap: (r.missing || r.revoked)
+          ? null
+          : () => onQuoteTap?.call(r.msgId),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0x1A000000),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: inner,
+      ),
+    );
+  }
+
+  Widget _quoteExpiredThumb() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0x33000000),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: const Text('图片已过期',
+            style: TextStyle(fontSize: 11, color: Color(0x99FFFFFF))),
+      );
+
 }
 
 /// v2.9.16 图片消息体三态（先审后发方案 B）：
