@@ -1166,4 +1166,12 @@ class CloudApi {
     await _request('POST', '/api/group/$groupId/read',
         body: <String, dynamic>{'lastReadMsgId': lastReadMsgId});
   }
+
+  /// v2.9.16 阶段3 撤回消息（仅本人、2 分钟内，服务端校验）→ 返回墓碑消息
+  Future<CloudGroupMessage> revokeGroupMessage(String groupId, int msgId) async {
+    final data = await _request(
+        'POST', '/api/group/$groupId/msg/$msgId/revoke',
+        body: <String, dynamic>{}) as Map<String, dynamic>;
+    return CloudGroupMessage.fromJson(data);
+  }
 }

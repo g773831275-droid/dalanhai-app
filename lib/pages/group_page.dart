@@ -151,9 +151,12 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 长按菜单（阶段2：引用回复；阶段3 撤回 / 阶段4 删除后续接入）
+  /// 长按菜单（阶段2 引用回复；阶段3 撤回；阶段4 删除后续接入）
   void _showMsgActions(CloudGroupMessage m) {
     if (m.msgId < 0 || m.revokedAt != null) return; // 临时/已撤回无入口
+    // 阶段3 撤回入口：仅本人 + 未撤回 + 2 分钟内（服务端二次校验）
+    final bool canRevoke = m.senderUid == _myUid &&
+        DateTime.now().millisecondsSinceEpoch - m.createdAt <= 2 * 60 * 1000;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF101B2B),
@@ -174,10 +177,40 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                 _inputFocus.requestFocus();
               },
             ),
+            if (canRevoke)
+              ListTile(
+                leading: const Icon(Icons.undo, color: AppColors.textSecondary),
+                title: const Text('撤回',
+                    style: TextStyle(
+                        color: AppColors.textPrimary, fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _revokeMessage(m);
+                },
+              ),
           ],
         ),
       ),
     );
+  }
+
+  /// 阶段3 撤回：置服务端 revoked_at → 回执墓碑替换内存并落库
+  /// （本地库 revoked_at 参与合并，重进/轮询不复活原文）
+  Future<void> _revokeMessage(CloudGroupMessage m) async {
+    try {
+      final revoked = await _api.revokeGroupMessage(widget.groupId, m.msgId);
+      final int idx = _msgs.indexWhere((x) => x.msgId == m.msgId);
+      if (idx >= 0) setState(() => _msgs[idx] = revoked);
+      if (_myUid > 0) {
+        try {
+          await GroupMessageDb.instance.upsertOne(_myUid, revoked);
+        } catch (_) {}
+      }
+    } on ApiException catch (e) {
+      if (mounted) showAlertToast(context, e.message); // 超时/已撤回等
+    } catch (_) {
+      if (mounted) showAlertToast(context, '撤回失败，请稍后重试');
+    }
   }
 
   /// 输入框上方引用条：昵称 + 摘要（图片用 thumbKey 小缩略图 + [图片]，不拉原图）
@@ -959,6 +992,17 @@ class _MsgBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // v2.9.16 阶段3 撤回墓碑：灰色系统提示，不展示原内容（引用块经 digest 已降级）
+    if (msg.revokedAt != null) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        width: double.infinity,
+        alignment: Alignment.center,
+        child: Text('${msg.senderName} 撤回了一条消息',
+            style: const TextStyle(
+                fontSize: 12, color: AppColors.textHint)),
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         // .gc-bubble max-width:72%
