@@ -54,6 +54,8 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   CloudGroupMessage? _replyTarget;
   final Map<int, GlobalKey> _bubbleKeys = <int, GlobalKey>{};
   int? _hlMsgId;
+  // v2.9.16 阶段4 仅自己可见删除：本地隐藏 msg_id 集合（轮询合并过滤，防复活）
+  Set<int> _hiddenIds = <int>{};
   final _scrollCtrl = ScrollController();
   final List<CloudGroupMessage> _msgs = [];
   CloudGroupInfo? _info;
@@ -188,6 +190,18 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                   _revokeMessage(m);
                 },
               ),
+            // 阶段4 仅自己可见删除：所有非临时消息均可删（含他人/墓碑）
+            ListTile(
+              leading: const Icon(Icons.delete_outline,
+                  color: AppColors.textSecondary),
+              title: const Text('删除（仅自己可见）',
+                  style: TextStyle(
+                      color: AppColors.textPrimary, fontSize: 14)),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _hideMessage(m);
+              },
+            ),
           ],
         ),
       ),
@@ -210,6 +224,21 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
       if (mounted) showAlertToast(context, e.message); // 超时/已撤回等
     } catch (_) {
       if (mounted) showAlertToast(context, '撤回失败，请稍后重试');
+    }
+  }
+
+  /// 阶段4 仅自己可见删除：仅本地内存 + sqflite 隐藏表；服务端不动、他人端不变。
+  /// 隐藏表持久化屏蔽 → 轮询/回执 upsert 回来也会被清，重进不复活。
+  Future<void> _hideMessage(CloudGroupMessage m) async {
+    setState(() {
+      _msgs.removeWhere((x) => x.msgId == m.msgId);
+      _hiddenIds.add(m.msgId); // 内存集合同步，轮询合并立即过滤
+    });
+    if (_myUid > 0) {
+      try {
+        await GroupMessageDb.instance
+            .hideMessage(_myUid, m.msgId, widget.groupId);
+      } catch (_) {}
     }
   }
 
@@ -328,6 +357,9 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     if (_myUid > 0) {
       try {
         local = await GroupMessageDb.instance.loadLatest(_myUid, widget.groupId);
+        // 阶段4：加载本地隐藏集合（杀 App 重进后轮询合并仍需过滤，防复活）
+        _hiddenIds =
+            await GroupMessageDb.instance.hiddenIds(_myUid, widget.groupId);
       } catch (_) {
         // 本地库异常不阻塞渲染，走网络兜底
       }
@@ -433,8 +465,12 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
         }
       }
       final known = _msgs.map((m) => m.msgId).toSet();
-      final fresh =
-          latest.where((m) => m.msgId > 0 && !known.contains(m.msgId)).toList();
+      final fresh = latest
+          .where((m) =>
+              m.msgId > 0 &&
+              !known.contains(m.msgId) &&
+              !_hiddenIds.contains(m.msgId)) // 阶段4：隐藏项不合并，防复活
+          .toList();
       if (fresh.isNotEmpty) {
         // v2.9.14：合并后整体按 msg_id 重排——窗口下滑卷进来的旧消息归位，
         // 不再尾部堆叠（去重靠 known set，排序在其后）

@@ -101,14 +101,16 @@ class GroupMessageDb {
   }
 
   /// 读某群最新 [limit] 条（时间正序返回）。uid<=0 视为无登录态，返回空。
+  /// 阶段4：排除本地隐藏（仅自己可见删除）的消息，重进不复活。
   Future<List<CloudGroupMessage>> loadLatest(int uid, String groupId,
       {int limit = 20}) async {
     if (uid <= 0) return const [];
     final Database db = await _open(uid);
     final List<Map<String, Object?>> rows = await db.query(
       'messages',
-      where: 'group_id = ?',
-      whereArgs: <Object>[groupId],
+      where: 'group_id = ? AND msg_id NOT IN '
+          '(SELECT msg_id FROM hidden_messages WHERE group_id = ?)',
+      whereArgs: <Object>[groupId, groupId],
       orderBy: 'msg_id DESC',
       limit: limit,
     );
@@ -170,12 +172,55 @@ class GroupMessageDb {
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     await batch.commit(noResult: true);
+    // 阶段4：轮询/回执把隐藏消息又 upsert 回来 → 立即按隐藏表清除，防复活
+    try {
+      await db.execute(
+        'DELETE FROM messages WHERE msg_id IN '
+        '(SELECT msg_id FROM hidden_messages WHERE group_id = ?)',
+        <Object>[groupId],
+      );
+    } catch (_) {}
     // TODO(v2): 每群软上限 500 条，超出按 msg_id 最旧删除，防本地库无限膨胀
   }
 
   /// 发送回执单条落库（回执必含服务端 msg_id/created_at，保证退出重进不丢）
   Future<void> upsertOne(int uid, CloudGroupMessage m) =>
       upsertAll(uid, <CloudGroupMessage>[m]);
+
+  /// 阶段4 仅自己可见删除：写本地隐藏表（服务端不动、他人端不受影响）。
+  /// 消息行同时从 messages 表移除（内存列表由调用方移除）。
+  Future<void> hideMessage(int uid, int msgId, String groupId) async {
+    if (uid <= 0 || msgId <= 0) return;
+    final Database db = await _open(uid);
+    await db.insert(
+      'hidden_messages',
+      <String, Object?>{
+        'msg_id': msgId,
+        'group_id': groupId,
+        'hidden_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    await db.execute(
+      'DELETE FROM messages WHERE msg_id = ?',
+      <Object>[msgId],
+    );
+  }
+
+  /// 阶段4：某群的本地隐藏 msg_id 集合（供轮询合并时内存过滤，防复活）
+  Future<Set<int>> hiddenIds(int uid, String groupId) async {
+    if (uid <= 0) return <int>{};
+    final Database db = await _open(uid);
+    final List<Map<String, Object?>> rows = await db.query(
+      'hidden_messages',
+      columns: <String>['msg_id'],
+      where: 'group_id = ?',
+      whereArgs: <Object>[groupId],
+    );
+    return rows
+        .map((r) => (r['msg_id'] as num).toInt())
+        .toSet();
+  }
 
   static CloudGroupMessage _fromRow(Map<String, Object?> r) {
     return CloudGroupMessage(
