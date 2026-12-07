@@ -10,6 +10,7 @@ import '../services/cloud_models.dart';
 import '../services/chat_image_service.dart';
 import '../services/chat_link_util.dart';
 import '../services/sticker_manifest.dart';
+import '../widgets/net_image.dart';
 import '../services/media_sign_cache.dart';
 import '../data/group_message_db.dart';
 import '../widgets/keyboard_dismiss.dart';
@@ -423,14 +424,16 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                             ? const Text('图',
                                 style: TextStyle(
                                     fontSize: 10, color: AppColors.textHint))
-                            : Image.network(url,
+                            : ChatNetworkImage(
+                                url: url,
                                 width: 26,
                                 height: 26,
                                 fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => const Text('图',
+                                errorWidget: const Text('图',
                                     style: TextStyle(
                                         fontSize: 10,
-                                        color: AppColors.textHint))),
+                                        color: AppColors.textHint)),
+                              ),
                       );
                     },
                   ),
@@ -1367,11 +1370,13 @@ class _MsgBubble extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(4),
-                child: Image.network(url,
-                    width: 26,
-                    height: 26,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => _quoteExpiredThumb()),
+                child: ChatNetworkImage(
+                  url: url,
+                  width: 26,
+                  height: 26,
+                  fit: BoxFit.cover,
+                  errorWidget: _quoteExpiredThumb(),
+                ),
               ),
               const SizedBox(width: 6),
               const Text('[图片]',
@@ -1567,14 +1572,15 @@ class _ImageMsgBody extends StatelessWidget {
                               color: AppColors.gold, strokeWidth: 2))));
             }
             if (url == null || url.isEmpty) return _expiredBox(width: imgW, height: imgH);
-            return Image.network(
-              url,
+            // 磁盘缓存缩略图（ChatImageCacheManager，4 天 TTL 兜底淘汰，
+            // 404 → errorWidget 灰块）；重启后直接读本地不再重下
+            return ChatNetworkImage(
+              url: url,
               width: imgW,
               height: imgH,
               fit: BoxFit.cover,
               // OSS 对象已被 7 天生命周期删除 → 签名 URL 仍可签但 GET 404 → 占位
-              errorBuilder: (_, _, _) =>
-                  _expiredBox(width: imgW, height: imgH),
+              errorWidget: _expiredBox(width: imgW, height: imgH),
             );
           },
         ),
@@ -1635,10 +1641,13 @@ class _ChatImageViewerState extends State<_ChatImageViewer> {
             }
             return InteractiveViewer(
               maxScale: 5,
-              child: Image.network(
-                url,
+              // 磁盘缓存大图（viewer 模式 1080 副本，黑底零淡入命中秒显）；
+              // 仅点开时挂载加载，不随列表预加载；404 → 过期文字
+              child: ChatNetworkImage(
+                url: url,
                 fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => const Text('图片已过期',
+                viewerMode: true,
+                errorWidget: const Text('图片已过期',
                     style: TextStyle(color: Colors.white70, fontSize: 14)),
               ),
             );
