@@ -7,6 +7,8 @@
 ///   - 审核不通过/被拉黑作者的资源对外一律 404（不区分原因）
 library;
 
+import 'dart:convert';
+
 /// 岛屿筛选 key（后端枚举）↔ 本地 Island.id（拼音）映射
 const Map<String, String> kCloudIslandKeys = <String, String>{
   'qingxin': 'clear-mind', // 清心岛
@@ -1016,6 +1018,8 @@ class CloudGroupMessage {
     required this.content,
     required this.createdAt,
     this.msgType = 'text',
+    this.replyToMsgId,
+    this.revokedAt,
   });
 
   factory CloudGroupMessage.fromJson(Map<String, dynamic> j) {
@@ -1032,6 +1036,9 @@ class CloudGroupMessage {
       content: (j['content'] as String?) ?? '',
       createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
       msgType: (j['msgType'] as String?) ?? 'text',
+      // v2.9.16 引用/撤回协议位（阶段 2/3 启用，旧消息恒 null）
+      replyToMsgId: (j['replyToMsgId'] as num?)?.toInt(),
+      revokedAt: (j['revokedAt'] as num?)?.toInt(),
     );
   }
 
@@ -1043,7 +1050,72 @@ class CloudGroupMessage {
   final bool senderClosed;
   final String content;
   final int createdAt;
-  final String msgType; // 服务端消息类型，当前仅 'text'（图片/撤回留位）
+  final String msgType; // text | image（v2.9.16）| sticker（阶段 6 留位）
+  final int? replyToMsgId; // 被引用消息 id（阶段 2）
+  final int? revokedAt; // 撤回时间戳，非空即已撤回（阶段 3）
+
+  /// image 消息 content 解析（msgType=='image' 时 content 为 JSON）。
+  /// 解析失败/字段缺失返回 null → 上层渲染占位，不崩。
+  GroupImagePayload? get imagePayload {
+    if (msgType != 'image') return null;
+    return GroupImagePayload.tryParse(content);
+  }
+}
+
+/// v2.9.16 群聊图片消息体（服务端落库 JSON：{key, thumbKey, w, h, branch, expired}）
+class GroupImagePayload {
+  const GroupImagePayload({
+    required this.key,
+    required this.thumbKey,
+    required this.w,
+    required this.h,
+    this.branch = 'photo',
+    this.expired = false,
+    this.status, // 前端本地三态：pending=审核中 / failed=发送失败；服务端消息恒 null
+    this.failReason,
+  });
+
+  factory GroupImagePayload.fromJson(Map<String, dynamic> j) {
+    return GroupImagePayload(
+      key: (j['key'] as String?) ?? '',
+      thumbKey: (j['thumbKey'] as String?) ?? '',
+      w: (j['w'] as num?)?.toInt() ?? 0,
+      h: (j['h'] as num?)?.toInt() ?? 0,
+      branch: (j['branch'] as String?) ?? 'photo',
+      expired: (j['expired'] as bool?) ?? false,
+      status: j['status'] as String?,
+      failReason: j['failReason'] as String?,
+    );
+  }
+
+  static GroupImagePayload? tryParse(String raw) {
+    try {
+      final j = jsonDecode(raw);
+      return j is Map<String, dynamic> ? GroupImagePayload.fromJson(j) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'key': key,
+        'thumbKey': thumbKey,
+        'w': w,
+        'h': h,
+        'branch': branch,
+        'expired': expired,
+        if (status != null) 'status': status,
+        if (failReason != null) 'failReason': failReason,
+      };
+
+  final String key;
+  final String thumbKey;
+  final int w;
+  final int h;
+  final String branch; // photo | screenshot（压缩分支）
+  final bool expired; // OSS 7 天生命周期删除后置 true（客户端兜底，阶段 1 占位用）
+  final String? status; // 本地三态扩展（pending / failed）
+  final String? failReason; // 失败文案（先审后发失败态）
 }
 
 /// 大蓝海支持者徽章（GET /api/user/badge）——纯纪念装饰，不附带任何特权/权益

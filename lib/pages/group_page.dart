@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
+import '../services/chat_image_service.dart';
+import '../services/media_sign_cache.dart';
 import '../data/group_message_db.dart';
 import '../widgets/keyboard_dismiss.dart';
 import '../services/social_state.dart';
@@ -42,6 +47,9 @@ class GroupPage extends StatefulWidget {
 class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   final CloudApi _api = CloudApi.instance;
   final _inputCtrl = TextEditingController();
+  // v2.9.16 输入栏改版：多行输入 + 表情面板切换（面板为阶段 6 占位）
+  final _inputFocus = FocusNode();
+  bool _showEmojiPanel = false;
   final _scrollCtrl = ScrollController();
   final List<CloudGroupMessage> _msgs = [];
   CloudGroupInfo? _info;
@@ -51,8 +59,11 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   bool _reachedEnd = false;
   bool _sending = false;
   bool _canSend = false;
+  bool _pickingImage = false;
   int _pollSeq = 0;
   Timer? _poll;
+  // v2.9.16 图片消息：tempId(负数) → 已压缩待发图（重试用）；失败态不落库（重进即失）
+  final Map<int, ChatImagePrepared> _pendingImg = {};
 
   @override
   void initState() {
@@ -88,8 +99,20 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _inputCtrl.dispose();
+    _inputFocus.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  /// 表情面板 ↔ 软键盘互斥切换：开面板收键盘，关面板弹回键盘
+  void _toggleEmojiPanel() {
+    if (_showEmojiPanel) {
+      setState(() => _showEmojiPanel = false);
+      _inputFocus.requestFocus();
+    } else {
+      _inputFocus.unfocus();
+      setState(() => _showEmojiPanel = true);
+    }
   }
 
   Future<void> _init() async {
@@ -282,6 +305,145 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     });
   }
 
+  // ── v2.9.16 图片消息（先审后发，方案 B）─────────────────────────
+  /// 选图 → 双分支压缩（photo q65≤150KB / screenshot q80≤200KB + 缩略图）
+  /// → 插入「审核中」占位气泡 → PUT 直传 chat/ → 服务端 moderateImage 通过才落库。
+  /// 不通过/超时：气泡转失败态（不落库为已发送，可重试或删除），不自动放行。
+  Future<void> _pickAndSendImage() async {
+    if (_sending || _pickingImage) return;
+    setState(() => _pickingImage = true);
+    try {
+      final XFile? f =
+          await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (f == null) return;
+      final Uint8List raw = await f.readAsBytes();
+      final ChatImagePrepared p;
+      try {
+        p = await ChatImageService.instance.prepare(raw);
+      } catch (_) {
+        if (mounted) showAlertToast(context, '图片处理失败，请换一张试试');
+        return;
+      }
+      if (!mounted) return;
+      await _sendImage(p);
+    } finally {
+      if (mounted) setState(() => _pickingImage = false);
+    }
+  }
+
+  Future<void> _sendImage(ChatImagePrepared p) async {
+    final tempId = -DateTime.now().millisecondsSinceEpoch;
+    final pending = GroupImagePayload(
+        key: '',
+        thumbKey: '',
+        w: p.width,
+        h: p.height,
+        branch: p.branch,
+        status: 'pending');
+    final temp = CloudGroupMessage(
+      msgId: tempId,
+      groupId: widget.groupId,
+      senderUid: _myUid,
+      senderName: '我',
+      content: jsonEncode(pending.toJson()),
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      msgType: 'image',
+    );
+    setState(() {
+      _msgs.add(temp);
+      _pendingImg[tempId] = p;
+    });
+    _scrollToBottom();
+    try {
+      // 上传原图+缩略图 → 服务端同步审核（通过才落库返回回执）
+      final keys = await ChatImageService.instance.upload(p);
+      final sent = await _api.sendGroupImage(widget.groupId,
+          key: keys.key,
+          thumbKey: keys.thumbKey,
+          w: p.width,
+          h: p.height,
+          branch: p.branch);
+      if (!mounted) return;
+      final idx = _msgs.indexWhere((m) => m.msgId == tempId);
+      if (idx >= 0) {
+        setState(() {
+          _msgs[idx] = sent;
+          _pendingImg.remove(tempId);
+        });
+      }
+      // 回执落库（含服务端 msg_id，保证退出重进不丢）
+      if (_myUid > 0) {
+        try {
+          await GroupMessageDb.instance.upsertOne(_myUid, sent);
+        } catch (_) {}
+      }
+      _markRead();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      // 500=审核服务异常可重试；403=未通过审核；其余=网络/限流
+      final String reason;
+      if (e.code == 500 || e.message.contains('审核服务')) {
+        reason = '审核服务暂时不可用，请稍后重试';
+      } else if (e.message.contains('未通过审核')) {
+        reason = '图片未通过审核，已发送失败';
+      } else {
+        reason = '发送失败，请检查网络后重试';
+      }
+      _failTempImage(tempId, reason);
+    } catch (_) {
+      if (!mounted) return;
+      _failTempImage(tempId, '发送失败，请检查网络后重试');
+    }
+  }
+
+  /// 发送失败态：气泡原位转为失败（保留占位与重试入口），不落库
+  void _failTempImage(int tempId, String reason) {
+    final idx = _msgs.indexWhere((m) => m.msgId == tempId);
+    if (idx < 0) return;
+    final old = _msgs[idx];
+    final p = GroupImagePayload.tryParse(old.content);
+    final failed = GroupImagePayload(
+      key: '',
+      thumbKey: '',
+      w: p?.w ?? 0,
+      h: p?.h ?? 0,
+      branch: p?.branch ?? 'screenshot',
+      status: 'failed',
+      failReason: reason,
+    );
+    setState(() {
+      _msgs[idx] = CloudGroupMessage(
+        msgId: tempId,
+        groupId: old.groupId,
+        senderUid: old.senderUid,
+        senderName: old.senderName,
+        content: jsonEncode(failed.toJson()),
+        createdAt: old.createdAt,
+        msgType: 'image',
+      );
+    });
+  }
+
+  /// 失败态重试：重新走上传+审核+发送
+  Future<void> _retryImage(int tempId) async {
+    final p = _pendingImg[tempId];
+    if (p == null) {
+      // 页面重建等场景原图字节已失 → 提示重选
+      if (mounted) showAlertToast(context, '图片缓存已失效，请重新选择发送');
+      _removeTempImage(tempId);
+      return;
+    }
+    setState(() => _msgs.removeWhere((m) => m.msgId == tempId));
+    await _sendImage(p);
+  }
+
+  void _removeTempImage(int tempId) {
+    setState(() {
+      _msgs.removeWhere((m) => m.msgId == tempId);
+      _pendingImg.remove(tempId);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final name = _info?.groupName ?? '';
@@ -381,6 +543,8 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                       ..._msgs.map((m) => _MsgBubble(
                             msg: m,
                             mine: m.senderUid == _myUid,
+                            onRetryImage: _retryImage,
+                            onRemoveTempImage: _removeTempImage,
                           )),
                     ],
                   ),
@@ -398,10 +562,27 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
             child: SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                // v2.9.16 输入栏改版（参考微信/X）：
+                // [图片][多行输入框][表情][发送] —— 图标 32dp 固定、间距 8dp、
+                // 多行折行（1→4 行，上限内部滚动）、发送键固定底部不随增高变形
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    // .gc-input flex:1 圆角18 半透黑底
+                    // 图片入口（32dp 视觉，选图 → 压缩 → 先审后发）
+                    _InputIcon(
+                      onTap: _pickingImage ? null : _pickAndSendImage,
+                      iconChild: _pickingImage
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  color: AppColors.gold, strokeWidth: 2))
+                          : const Icon(Icons.image_outlined,
+                              size: 22, color: AppColors.gold),
+                    ),
+                    const SizedBox(width: 8),
+                    // .gc-input flex:1 圆角18 半透黑底；多行自适应 1→4 行
                     Expanded(
                       child: Container(
                         decoration: BoxDecoration(
@@ -412,38 +593,61 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                         ),
                         child: TextField(
                           controller: _inputCtrl,
+                          focusNode: _inputFocus,
+                          onTap: () {
+                            // 回输入框：收表情面板，弹回键盘
+                            if (_showEmojiPanel) {
+                              setState(() => _showEmojiPanel = false);
+                            }
+                          },
                           onTapOutside: unfocusOnTapOutside, // 点空白收起键盘（v2.9.13）
                           onChanged: (t) => setState(() => _canSend = t.trim().isNotEmpty),
                           style: const TextStyle(color: AppColors.textPrimary, fontSize: 14),
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          minLines: 1,
+                          maxLines: 4, // 上限 4 行，超出输入框内部滚动
                           decoration: const InputDecoration(
                             hintText: '说点什么...',
                             hintStyle: TextStyle(color: AppColors.textHint),
                             border: InputBorder.none,
                             isDense: true,
-                            contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            contentPadding:
+                                EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                           ),
-                          onSubmitted: (_) => _send(),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    // .gc-send 金色渐变按钮（空内容置灰不可点击）
-                    GestureDetector(
-                      onTap: (_canSend && !_sending) ? _send : null,
-                      child: Opacity(
-                        opacity: (_canSend && !_sending) ? 1.0 : 0.4,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                          decoration: BoxDecoration(
-                            gradient: AppColors.btnGoldGradient,
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Text(
-                            _sending ? '发送中' : '发送',
-                            style: const TextStyle(
-                              color: AppColors.goldBtnText,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
+                    // 表情入口（32dp 视觉，弹/收表情面板，与软键盘互斥）
+                    _InputIcon(
+                      icon: _showEmojiPanel
+                          ? Icons.keyboard_alt_outlined
+                          : Icons.emoji_emotions_outlined,
+                      onTap: _toggleEmojiPanel,
+                    ),
+                    const SizedBox(width: 8),
+                    // .gc-send 金色渐变按钮（固定尺寸随底部对齐，不随输入框增高变化）
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: GestureDetector(
+                        onTap: (_canSend && !_sending) ? _send : null,
+                        child: Opacity(
+                          opacity: (_canSend && !_sending) ? 1.0 : 0.4,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                            decoration: BoxDecoration(
+                              gradient: AppColors.btnGoldGradient,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: Text(
+                              _sending ? '发送中' : '发送',
+                              style: const TextStyle(
+                                color: AppColors.goldBtnText,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -454,7 +658,44 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
               ),
             ),
           ),
+          // v2.9.16 表情面板（阶段 6 占位：顶部分组 tab + 网格本期接入）
+          if (_showEmojiPanel)
+            Container(
+              height: 220,
+              decoration: const BoxDecoration(
+                color: AppColors.abyss,
+                border: Border(top: BorderSide(color: AppColors.cardBorder)),
+              ),
+              alignment: Alignment.center,
+              child: const Text(
+                '表情面板（阶段 6 接入）',
+                style: TextStyle(color: AppColors.textHint, fontSize: 13),
+              ),
+            ),
         ],
+      ),
+    );
+  }
+}
+
+/// v2.9.16 输入栏 32dp 小图标按钮（图片/表情入口，间距收紧不挤占输入框）
+class _InputIcon extends StatelessWidget {
+  final IconData? icon; // null 图标位由调用方放 spinner（图片压缩中态）
+  final Widget? iconChild;
+  final VoidCallback? onTap;
+  const _InputIcon({required this.onTap, this.icon, this.iconChild})
+      : assert(icon != null || iconChild != null);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget inner = iconChild ??
+        Icon(icon, size: 22, color: AppColors.gold);
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 4, left: 5, right: 5),
+        child: SizedBox(width: 26, height: 26, child: Center(child: inner)),
       ),
     );
   }
@@ -490,10 +731,19 @@ class _Avatar extends StatelessWidget {
 }
 
 /// H5 .gc-list 内的消息气泡 — mine / other 两态（布局沿用现有 UI）
+/// v2.9.16：msgType=='image' 走图片三态体（审核中/正常缩略图/发送失败），
+/// 点击缩略图进群聊内置轻量查看器（key 基签名渲染，与帖子查看器 postId 基不同链路）
 class _MsgBubble extends StatelessWidget {
   final CloudGroupMessage msg;
   final bool mine;
-  const _MsgBubble({required this.msg, required this.mine});
+  final Future<void> Function(int tempId)? onRetryImage;
+  final void Function(int tempId)? onRemoveTempImage;
+  const _MsgBubble({
+    required this.msg,
+    required this.mine,
+    this.onRetryImage,
+    this.onRemoveTempImage,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -501,6 +751,33 @@ class _MsgBubble extends StatelessWidget {
       builder: (context, constraints) {
         // .gc-bubble max-width:72%
         final maxBubbleWidth = constraints.maxWidth * 0.72;
+
+        // 消息体：text 直出 / image 三态体
+        final Widget body;
+        if (msg.msgType == 'image') {
+          body = _ImageMsgBody(
+            msg: msg,
+            maxWidth: maxBubbleWidth,
+            onRetry: onRetryImage,
+            onRemove: onRemoveTempImage,
+          );
+        } else {
+          body = Text(
+            msg.content,
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.5,
+              color: mine ? AppColors.goldBtnText : AppColors.ink,
+            ),
+          );
+        }
+
+        // 发送失败的图片：外层去掉金渐变气泡（视觉层级整体让给失败卡片）
+        final bool failedImage = msg.msgType == 'image' &&
+            (GroupImagePayload.tryParse(msg.content)?.status == 'failed');
+        // 图片消息（含审核中/通过/失败）：外层不套装饰边框/描边/金渐变，
+        // 只保留自然圆角与阴影（v2.9.16 视觉修订三）
+        final bool imgBody = msg.msgType == 'image';
 
         if (mine) {
           // .gc-msg.mine bubble 在左，avatar 在右
@@ -513,23 +790,27 @@ class _MsgBubble extends StatelessWidget {
                 ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: maxBubbleWidth),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-                    decoration: BoxDecoration(
-                      gradient: AppColors.btnGoldGradient, // 己方气泡金色（既定规范）
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: const Color(0x40FFFFFF), // rgba(255,255,255,.25)
-                      ),
-                      boxShadow: AppColors.cardShadow,
-                    ),
-                    child: Text(
-                      msg.content,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        height: 1.5,
-                        color: AppColors.goldBtnText,
-                      ),
-                    ),
+                    padding: imgBody
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+                    decoration: failedImage
+                        ? null
+                        : imgBody
+                            ? BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                boxShadow: AppColors.cardShadow,
+                              )
+                            : BoxDecoration(
+                                gradient:
+                                    AppColors.btnGoldGradient, // 己方气泡金色（既定规范）
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color:
+                                      const Color(0x40FFFFFF), // rgba(255,255,255,.25)
+                                ),
+                                boxShadow: AppColors.cardShadow,
+                              ),
+                    child: body,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -563,21 +844,24 @@ class _MsgBubble extends StatelessWidget {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-                      decoration: BoxDecoration(
-                        color: AppColors.parchment, // 对方气泡浅米色（既定规范）
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0x1AFFFFFF)),
-                        boxShadow: AppColors.cardShadow,
-                      ),
-                      child: Text(
-                        msg.content,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          height: 1.5,
-                          color: AppColors.ink,
-                        ),
-                      ),
+                      padding: imgBody
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.symmetric(
+                              horizontal: 13, vertical: 9),
+                      decoration: imgBody
+                          ? BoxDecoration(
+                              color: AppColors.parchment, // 对方气泡浅米色（既定规范）
+                              borderRadius: BorderRadius.circular(14),
+                              boxShadow: AppColors.cardShadow,
+                            )
+                          : BoxDecoration(
+                              color: AppColors.parchment, // 对方气泡浅米色（既定规范）
+                              borderRadius: BorderRadius.circular(14),
+                              border:
+                                  Border.all(color: const Color(0x1AFFFFFF)),
+                              boxShadow: AppColors.cardShadow,
+                            ),
+                      child: body,
                     ),
                   ],
                 ),
@@ -586,6 +870,239 @@ class _MsgBubble extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// v2.9.16 图片消息体三态（先审后发方案 B）：
+/// ① pending：占位「图片审核中…」+ 转圈，不可点、不显示预览
+/// ② 正常：thumbKey 签名 URL 缩略图（比例随 w/h），点击进轻量查看器；
+///    加载失败/资源被生命周期删除（404）→「图片已过期」占位，不报错不转圈
+/// ③ failed（仅本地临时气泡 msgId<0）：失败文案 + 重试/删除，本地不落库
+class _ImageMsgBody extends StatelessWidget {
+  final CloudGroupMessage msg;
+  final double maxWidth;
+  final Future<void> Function(int tempId)? onRetry;
+  final void Function(int tempId)? onRemove;
+  const _ImageMsgBody({
+    required this.msg,
+    required this.maxWidth,
+    this.onRetry,
+    this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GroupImagePayload.tryParse(msg.content);
+    if (p == null) return _expiredBox(); // 解析失败防御 → 占位
+
+    // 本地临时三态
+    if (p.status == 'pending') {
+      return Container(
+        width: 180,
+        height: 120,
+        color: AppColors.card,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: const [
+            SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                    color: AppColors.gold, strokeWidth: 2)),
+            SizedBox(height: 8),
+            Text('图片审核中…',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          ],
+        ),
+      );
+    }
+    if (p.status == 'failed') {
+      // v2.9.16 视觉修订二：失败卡片整体去金色 —— 极深蓝黑不透明底板 +
+      // 克制红橙警示描边/标题 + 暖白正文；主按钮深色填充+红橙描边、
+      // 次按钮深灰底暖白字（仅配色与层级，文案/回调/状态流转/间距规范不变）
+      return Container(
+        width: 220,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF121C2C), // 极深蓝黑底板（不透明，不糊底）
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0x4DF0704F)), // 克制红橙描边（30%）
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF0704F),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Text('发送失败',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFFF8A70))),
+            ]),
+            const SizedBox(height: 6),
+            Text(p.failReason ?? '发送失败，请稍后重试',
+                style: const TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                    color: AppColors.textPrimary)),
+            const SizedBox(height: 10),
+            Row(children: [
+              // 主按钮：深色填充 + 红橙描边高亮（重试）
+              GestureDetector(
+                onTap: () => onRetry?.call(msg.msgId),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1D3145),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFF0704F)),
+                  ),
+                  child: const Text('重试',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              // 次按钮：深灰底 + 暖白文字（删除），弱化但可辨
+              GestureDetector(
+                onTap: () => onRemove?.call(msg.msgId),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2A3442),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text('删除',
+                      style: TextStyle(
+                          fontSize: 12, color: Color(0xFFC6D2E2))),
+                ),
+              ),
+            ]),
+          ],
+        ),
+      );
+    }
+
+    // 正常消息：thumbKey 签名缩略图
+    final int w = p.w > 0 ? p.w : 600;
+    final int h = p.h > 0 ? p.h : 400;
+    final double imgW = maxWidth.clamp(120.0, 220.0).toDouble();
+    final double imgH = (imgW * h / w).clamp(90.0, 240.0).toDouble();
+
+    if (p.expired) return _expiredBox();
+
+    return GestureDetector(
+      onTap: () => _openViewer(context, p),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: FutureBuilder<String?>(
+          future: MediaSignCache.instance.urlForKey(p.thumbKey),
+          builder: (context, snap) {
+            final url = snap.data;
+            if (snap.connectionState == ConnectionState.waiting && url == null) {
+              return Container(
+                  width: imgW,
+                  height: imgH,
+                  color: AppColors.card,
+                  child: const Center(
+                      child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              color: AppColors.gold, strokeWidth: 2))));
+            }
+            if (url == null || url.isEmpty) return _expiredBox(width: imgW, height: imgH);
+            return Image.network(
+              url,
+              width: imgW,
+              height: imgH,
+              fit: BoxFit.cover,
+              // OSS 对象已被 7 天生命周期删除 → 签名 URL 仍可签但 GET 404 → 占位
+              errorBuilder: (_, _, _) =>
+                  _expiredBox(width: imgW, height: imgH),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _expiredBox({double? width, double? height}) {
+    return Container(
+      width: width ?? 180,
+      height: height ?? 120,
+      color: AppColors.card,
+      alignment: Alignment.center,
+      child: const Text('图片已过期',
+          style: TextStyle(fontSize: 12, color: AppColors.textHint)),
+    );
+  }
+
+  /// 群聊轻量全屏查看器：key 基签名渲染（MediaSignCache.urlForKey），
+  /// InteractiveViewer 捏合缩放；与帖子查看器（postId 基 media/sign）不同链路
+  void _openViewer(BuildContext context, GroupImagePayload p) {
+    Navigator.of(context).push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => _ChatImageViewer(ossKey: p.key),
+    ));
+  }
+}
+
+/// 群聊图片全屏查看器（阶段 1 最小可用版）
+class _ChatImageViewer extends StatefulWidget {
+  final String ossKey;
+  const _ChatImageViewer({required this.ossKey});
+  @override
+  State<_ChatImageViewer> createState() => _ChatImageViewerState();
+}
+
+class _ChatImageViewerState extends State<_ChatImageViewer> {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        iconTheme: const IconThemeData(color: Colors.white70),
+        elevation: 0,
+      ),
+      body: Center(
+        child: FutureBuilder<String?>(
+          future: MediaSignCache.instance.urlForKey(widget.ossKey),
+          builder: (context, snap) {
+            final url = snap.data;
+            if (snap.connectionState == ConnectionState.waiting && url == null) {
+              return const CircularProgressIndicator(color: AppColors.gold);
+            }
+            if (url == null || url.isEmpty) {
+              return const Text('图片已过期',
+                  style: TextStyle(color: Colors.white70, fontSize: 14));
+            }
+            return InteractiveViewer(
+              maxScale: 5,
+              child: Image.network(
+                url,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => const Text('图片已过期',
+                    style: TextStyle(color: Colors.white70, fontSize: 14)),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }

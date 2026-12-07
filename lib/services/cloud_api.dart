@@ -247,17 +247,29 @@ class CloudApi {
   ///
   /// v2.9.3：POST Form → PUT 二进制（服务端签名 Authorization/Date/Content-Type），
   /// 规避 multipart 报文畸形 MalformedPOSTRequest（http 包安卓端换行符问题）。
-  Future<String> uploadImage(List<int> fileBytes, {required String ext}) async {
+  /// v2.9.16：[type]='chat' 走群聊直传通道（dir=chat/yyyyMMdd/，≤200KB/1080px 硬闸门）；
+  /// [scope]='thumb' 声明缩略图（≤50KB/300px）。
+  Future<String> uploadImage(
+    List<int> fileBytes, {
+    required String ext,
+    String type = 'ugc',
+    String? scope,
+    int? width,
+    int? height,
+  }) async {
     // 2026-11-19 排障日志：失败分类（risk限流/IP频控/超时/签名/文件校验/其他）
     // 只做异常包装与时间戳记录，上传逻辑本身不变；composer 侧消费结构化信息。
     final int signAt = DateTime.now().millisecondsSinceEpoch;
     Map<String, dynamic> data;
     try {
       data = await _request('GET', '/api/oss/put-sign', query: <String, String>{
-        'type': 'ugc',
+        'type': type,
         'media': 'image',
         'ext': ext,
         'size': '${fileBytes.length}',
+        'scope': ?scope,
+        'width': ?width?.toString(),
+        'height': ?height?.toString(),
       }) as Map<String, dynamic>;
     } on ApiException catch (e) {
       throw _classifyImageFailure(e, 'put_sign', putSignAt: signAt);
@@ -1116,6 +1128,30 @@ class CloudApi {
   Future<CloudGroupMessage> sendGroupMessage(String groupId, String content) async {
     final data = await _request('POST', '/api/group/$groupId/msg',
         body: <String, dynamic>{'content': content}) as Map<String, dynamic>;
+    return CloudGroupMessage.fromJson(data);
+  }
+
+  /// v2.9.16 发群图片消息（先审后发）：服务端 moderateImage 通过才落库。
+  /// 不通过 403 / 审核服务异常 500 → 上层气泡失败态可重试，均不产生回执。
+  Future<CloudGroupMessage> sendGroupImage(
+    String groupId, {
+    required String key,
+    required String thumbKey,
+    required int w,
+    required int h,
+    required String branch,
+  }) async {
+    final data = await _request('POST', '/api/group/$groupId/msg',
+        body: <String, dynamic>{
+          'type': 'image',
+          'image': <String, dynamic>{
+            'key': key,
+            'thumbKey': thumbKey,
+            'w': w,
+            'h': h,
+            'branch': branch,
+          },
+        }) as Map<String, dynamic>;
     return CloudGroupMessage.fromJson(data);
   }
 

@@ -31,7 +31,7 @@ class GroupMessageDb {
     final dir = await getApplicationDocumentsDirectory();
     final Database db = await openDatabase(
       '${dir.path}/group_chat_$uid.db',
-      version: 1,
+      version: 2,
       onCreate: (Database d, int v) async {
         await d.execute('''
           CREATE TABLE messages(
@@ -43,7 +43,9 @@ class GroupMessageDb {
             sender_closed INTEGER DEFAULT 0,
             content       TEXT,
             msg_type      TEXT DEFAULT 'text',
-            created_at    INTEGER NOT NULL
+            created_at    INTEGER NOT NULL,
+            reply_to_msg_id INTEGER,
+            revoked_at    INTEGER
           )
         ''');
         await d.execute(
@@ -58,6 +60,39 @@ class GroupMessageDb {
             updated_at   INTEGER
           )
         ''');
+        // v2.9.16 阶段 4 预建：仅自己可见删除的本地隐藏表（服务端不动，他人端不受影响）
+        await d.execute('''
+          CREATE TABLE IF NOT EXISTS hidden_messages(
+            msg_id    INTEGER PRIMARY KEY,
+            group_id  TEXT NOT NULL,
+            hidden_at INTEGER NOT NULL
+          )
+        ''');
+      },
+      onUpgrade: (Database d, int oldV, int newV) async {
+        // v1 → v2：补列 + 建隐藏表（ALTER 幂等追加，旧消息历史不丢）
+        if (oldV < 2) {
+          final cols = await d.query('messages', limit: 0);
+          final names = cols.first.keys.toSet();
+          // query(limit:0) 空表也可能返回空列信息 —— 用 PRAGMA 兜底
+          if (names.isEmpty) {
+            final info = await d.rawQuery('PRAGMA table_info(messages)');
+            names.addAll(info.map((r) => r['name'] as String));
+          }
+          if (!names.contains('reply_to_msg_id')) {
+            await d.execute('ALTER TABLE messages ADD COLUMN reply_to_msg_id INTEGER');
+          }
+          if (!names.contains('revoked_at')) {
+            await d.execute('ALTER TABLE messages ADD COLUMN revoked_at INTEGER');
+          }
+          await d.execute('''
+            CREATE TABLE IF NOT EXISTS hidden_messages(
+              msg_id    INTEGER PRIMARY KEY,
+              group_id  TEXT NOT NULL,
+              hidden_at INTEGER NOT NULL
+            )
+          ''');
+        }
       },
     );
     _db = db;
@@ -112,6 +147,8 @@ class GroupMessageDb {
           'content': m.content,
           'msg_type': m.msgType,
           'created_at': m.createdAt,
+          'reply_to_msg_id': m.replyToMsgId,
+          'revoked_at': m.revokedAt,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
@@ -153,6 +190,8 @@ class GroupMessageDb {
       content: (r['content'] as String?) ?? '',
       msgType: (r['msg_type'] as String?) ?? 'text',
       createdAt: (r['created_at'] as num?)?.toInt() ?? 0,
+      replyToMsgId: (r['reply_to_msg_id'] as num?)?.toInt(),
+      revokedAt: (r['revoked_at'] as num?)?.toInt(),
     );
   }
 }
