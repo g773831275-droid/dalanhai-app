@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../services/chat_image_service.dart';
+import '../services/chat_link_util.dart';
 import '../services/media_sign_cache.dart';
 import '../data/group_message_db.dart';
 import '../widgets/keyboard_dismiss.dart';
@@ -1054,14 +1055,19 @@ class _MsgBubble extends StatelessWidget {
             onRemove: onRemoveTempImage,
           );
         } else {
-          body = Text(
-            msg.content,
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.5,
-              color: mine ? AppColors.goldBtnText : AppColors.ink,
-            ),
+          // 阶段5：文本含 http/https → 链接蓝色可点（白名单直开/非白名单弹窗）
+          final TextStyle base = TextStyle(
+            fontSize: 14,
+            height: 1.5,
+            color: mine ? AppColors.goldBtnText : AppColors.ink,
           );
+          body = kUrlPattern.hasMatch(msg.content)
+              ? LinkifiedText(
+                  text: msg.content,
+                  baseStyle: base,
+                  onLinkTap: openExternalLink,
+                )
+              : Text(msg.content, style: base);
         }
 
         // 阶段2：引用块嵌在气泡顶部（文字/图片通用）
