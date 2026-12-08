@@ -570,13 +570,6 @@ class _CaptainTabState extends State<CaptainTab> {
                 ProfileSectionTitle('航海日志 · SAIL LOG'),
                 _buildTabBar(),
                 _buildPostsList(),
-                const SizedBox(height: 24),
-                const Center(
-                  child: Text(
-                    'GRAND BLUE · V1.3',
-                    style: TextStyle(color: AppColors.textTertiary, fontSize: 11, letterSpacing: 2),
-                  ),
-                ),
               ],
             ),
           ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../app.dart' show appTabIndex;
 import '../data/data_store_provider.dart';
@@ -98,6 +99,9 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             danger: true,
             onTap: _confirmCloseAccount,
           ),
+          // ── 版本号（从船长页迁入，动态读 pubspec versionName，不显示 versionCode）──
+          const SizedBox(height: 24),
+          const Center(child: _AppVersionFooter()),
         ],
       ),
     );
@@ -416,6 +420,27 @@ class _CloseAccountVerifyDialogState extends State<_CloseAccountVerifyDialog> {
           child: const Text('确认注销', style: TextStyle(color: AppColors.coral)),
         ),
       ],
+    );
+  }
+}
+
+/// 版本号页脚（原船长页底部样式迁入）：动态读 pubspec versionName，
+/// 禁止硬编码、禁止显示 versionCode；发版改 pubspec 后此处自动跟随。
+class _AppVersionFooter extends StatelessWidget {
+  const _AppVersionFooter();
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<PackageInfo>(
+      future: PackageInfo.fromPlatform(),
+      builder: (context, snap) {
+        final v = snap.data?.version ?? '';
+        return Text(
+          v.isEmpty ? 'GRAND BLUE' : 'GRAND BLUE · V$v',
+          style: const TextStyle(
+              color: AppColors.textTertiary, fontSize: 11, letterSpacing: 2),
+        );
+      },
     );
   }
 }
