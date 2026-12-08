@@ -868,6 +868,8 @@ class CloudDmMessage {
     required this.content,
     required this.createdAt,
     required this.mine,
+    this.replyToMsgId,
+    this.replyTo,
   });
 
   factory CloudDmMessage.fromJson(Map<String, dynamic> j) => CloudDmMessage(
@@ -876,6 +878,11 @@ class CloudDmMessage {
         content: (j['content'] as String?) ?? '',
         createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
         mine: (j['mine'] as bool?) ?? false,
+        // v2.9.17 私信引用回复：旧服务端/本地缓存无此字段 → 兜底 null（不渲染引用块）
+        replyToMsgId: (j['replyToMsgId'] as num?)?.toInt(),
+        replyTo: j['replyTo'] == null
+            ? null
+            : ReplyDigest.fromJson(j['replyTo'] as Map<String, dynamic>),
       );
 
   final int id;
@@ -883,6 +890,9 @@ class CloudDmMessage {
   final String content;
   final int createdAt;
   final bool mine;
+  // v2.9.17 私信引用回复：被引用消息 id + 服务端摘要（missing 降级「原消息已被删除」）
+  final int? replyToMsgId;
+  final ReplyDigest? replyTo;
 }
 
 /// v2.9.13 bug1a：全局 DM 未读聚合（GET /api/user/dm/unread）

@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'; // Clipboard（v2.9.17 长按复制）
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../widgets/keyboard_dismiss.dart';
+import '../widgets/alert_toast.dart';
 import '../services/dm_notify_service.dart';
 import '../services/social_state.dart';
 import '../theme/colors.dart';
@@ -41,6 +43,8 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
   bool _hasMore = false; // 还有更早历史
   Timer? _poll;
   int? _uid; // 缓存 key 用（账号维度隔离）
+  // v2.9.17 引用回复：待引用目标（发送成功清空；引用条在输入条上方）
+  CloudDmMessage? _replyTarget;
 
   @override
   void initState() {
@@ -98,6 +102,8 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
           _cacheKey, jsonEncode(keep.map((m) => {
                 'id': m.id, 'senderId': m.senderId, 'content': m.content,
                 'createdAt': m.createdAt, 'mine': m.mine,
+                // v2.9.17：缓存引用 id（digest 无需持久化——重启后内存回查重建）
+                if (m.replyToMsgId != null) 'replyToMsgId': m.replyToMsgId,
               }).toList()));
     } catch (_) {
       // 写盘失败静默
@@ -226,7 +232,9 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     setState(() => _sending = true);
     _ctrl.clear();
     try {
-      await _api.sendDm(toUid: widget.peerId, content: text);
+      // v2.9.17：带引用目标发送（服务端校验属会话才落库，失效引用不阻断发送）
+      await _api.sendDm(toUid: widget.peerId, content: text, replyToMsgId: _replyTarget?.id);
+      if (mounted) setState(() => _replyTarget = null); // 发送成功清引用条
       await _reload(silent: true);
     } on ApiException catch (e) {
       if (mounted) {
@@ -242,6 +250,112 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  // ── v2.9.17 长按菜单（复制 + 引用回复）与引用摘要 ──────────────
+  /// 引用摘要解析：优先服务端 digest；本地缓存消息（无 digest）按
+  /// replyToMsgId 在内存列表回查重建（查不到 → 「原消息已被删除」降级）
+  ReplyDigest? _resolveDmReply(CloudDmMessage m) {
+    if (m.replyTo != null) return m.replyTo;
+    final int? rid = m.replyToMsgId;
+    if (rid == null) return null;
+    final int idx = _msgs.indexWhere((x) => x.id == rid);
+    if (idx < 0) return ReplyDigest(msgId: rid, missing: true);
+    final CloudDmMessage orig = _msgs[idx];
+    return ReplyDigest(
+      msgId: rid,
+      senderName: orig.mine ? '我' : widget.peerNickname,
+      msgType: 'text',
+      excerpt: orig.content,
+    );
+  }
+
+  /// 长按菜单（v2.9.17：复制 + 引用回复；样式与群聊长按菜单一致）
+  void _showMsgActions(CloudDmMessage m) {
+    // 空白文本隐藏复制（边界：content 为空/纯空白时不给复制入口）
+    final bool canCopy = m.content.trim().isNotEmpty;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF101B2B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (BuildContext sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (canCopy)
+              ListTile(
+                leading: const Icon(Icons.copy_all_outlined, color: AppColors.gold),
+                title: const Text('复制',
+                    style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await Clipboard.setData(ClipboardData(text: m.content));
+                  if (!mounted) return;
+                  showSuccessToast(context, '已复制');
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.reply, color: AppColors.gold),
+              title: const Text('引用回复',
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                setState(() => _replyTarget = m);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 输入条上方引用条：昵称 + 摘要（私信仅文本，无缩略图分支）
+  Widget _buildQuoteBar() {
+    final CloudDmMessage t = _replyTarget!;
+    final ReplyDigest d = _resolveDmReply(t) ?? ReplyDigest(msgId: t.id);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+      decoration: const BoxDecoration(
+        color: Color(0x59000000),
+        border: Border(left: BorderSide(color: AppColors.gold, width: 3)),
+        borderRadius: BorderRadius.horizontal(left: Radius.circular(4)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('引用 ${t.mine ? '我' : widget.peerNickname}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 11, color: AppColors.gold)),
+                Text(
+                  d.missing ? '原消息已被删除' : d.excerpt,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onTap: () => setState(() => _replyTarget = null),
+            behavior: HitTestBehavior.opaque,
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.close, size: 16, color: AppColors.textHint),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -296,7 +410,7 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                           },
                         ),
                 ),
-                // 输入条
+                // 输入条（v2.9.17：上方引用条与群聊一致）
                 SafeArea(
                   child: Container(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -305,7 +419,11 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                       border: Border.all(color: AppColors.cardBorder),
                       boxShadow: AppColors.cardShadow,
                     ),
-                    child: Row(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_replyTarget != null) _buildQuoteBar(),
+                        Row(
                       children: [
                         Expanded(
                           child: TextField(
@@ -343,6 +461,8 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                           child: const Text('发送', style: TextStyle(fontSize: 13)),
                         ),
                       ],
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -361,6 +481,30 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
     final mo = t.month.toString().padLeft(2, '0');
     final d = t.day.toString().padLeft(2, '0');
     return '${t.year}-$mo-$d $hh:$mm';
+  }
+
+  /// 气泡内引用块（v2.9.17：私信仅文本，样式对齐群聊 _quoteBlock 文本分支；
+  /// missing 降级「原消息已被删除」；私信无撤回/图片形态）
+  Widget _buildBubbleQuoteBlock(CloudDmMessage m) {
+    final ReplyDigest r = _resolveDmReply(m) ?? ReplyDigest(msgId: m.replyToMsgId ?? 0);
+    final String text = r.missing
+        ? '原消息已被删除'
+        : '${r.senderName}:${r.excerpt}';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0x1A000000),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        // 与群聊 _quoteBlock 同色（深色 70% 黑，金/米气泡底均清晰）
+        style: const TextStyle(fontSize: 12, color: Color(0xB3000000)),
+      ),
+    );
   }
 
   Widget _buildBubble(CloudDmMessage m) {
@@ -397,26 +541,38 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  constraints: const BoxConstraints(maxWidth: 260),
-                  decoration: BoxDecoration(
-                    // 气泡既定规范：左（对方）浅米色 / 右（己方）金色
-                    gradient: isMine ? AppColors.btnGoldGradient : null,
-                    color: isMine ? null : AppColors.parchment,
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(12),
-                      topRight: const Radius.circular(12),
-                      bottomLeft: Radius.circular(isMine ? 12 : 2),
-                      bottomRight: Radius.circular(isMine ? 2 : 12),
+                // v2.9.17：长按菜单（复制/引用回复）
+                GestureDetector(
+                  onLongPress: () => _showMsgActions(m),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    constraints: const BoxConstraints(maxWidth: 260),
+                    decoration: BoxDecoration(
+                      // 气泡既定规范：左（对方）浅米色 / 右（己方）金色
+                      gradient: isMine ? AppColors.btnGoldGradient : null,
+                      color: isMine ? null : AppColors.parchment,
+                      borderRadius: BorderRadius.only(
+                        topLeft: const Radius.circular(12),
+                        topRight: const Radius.circular(12),
+                        bottomLeft: Radius.circular(isMine ? 12 : 2),
+                        bottomRight: Radius.circular(isMine ? 2 : 12),
+                      ),
+                      border: Border.all(color: const Color(0x1AFFFFFF)),
+                      boxShadow: AppColors.cardShadow,
                     ),
-                    border: Border.all(color: const Color(0x1AFFFFFF)),
-                    boxShadow: AppColors.cardShadow,
+                    // v2.9.17：引用块嵌在气泡顶部（私信仅文本，样式对齐群聊）
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                      children: [
+                        if (m.replyToMsgId != null) _buildBubbleQuoteBlock(m),
+                        Text(m.content,
+                            style: TextStyle(
+                                color: isMine ? AppColors.goldBtnText : AppColors.ink,
+                                fontSize: 14, height: 1.4)),
+                      ],
+                    ),
                   ),
-                  child: Text(m.content,
-                      style: TextStyle(
-                          color: isMine ? AppColors.goldBtnText : AppColors.ink,
-                          fontSize: 14, height: 1.4)),
                 ),
                 Padding(
                   padding: const EdgeInsets.only(top: 3),

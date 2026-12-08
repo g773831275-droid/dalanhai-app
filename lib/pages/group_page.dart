@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'; // Clipboard（v2.9.17 长按复制）
 import 'package:image_picker/image_picker.dart';
 
 import '../services/cloud_api.dart';
@@ -164,6 +164,9 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     // 阶段3 撤回入口：仅本人 + 未撤回 + 2 分钟内（服务端二次校验）
     final bool canRevoke = m.senderUid == _myUid &&
         DateTime.now().millisecondsSinceEpoch - m.createdAt <= 2 * 60 * 1000;
+    // v2.9.17 复制入口：仅文本消息（图片/表情/墓碑不显示）；空白文本隐藏
+    final bool canCopy =
+        m.msgType == 'text' && m.content.trim().isNotEmpty;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF101B2B),
@@ -174,6 +177,18 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            if (canCopy)
+              ListTile(
+                leading: const Icon(Icons.copy_all_outlined, color: AppColors.gold),
+                title: const Text('复制',
+                    style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await Clipboard.setData(ClipboardData(text: m.content));
+                  if (!mounted) return;
+                  showSuccessToast(context, '已复制');
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.reply, color: AppColors.gold),
               title: const Text('引用回复',
@@ -887,6 +902,14 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
           ),
           // 消息列表（v2.9.14：本地秒渲染，本地空时轻量空态文案，不全屏转圈）
           Expanded(
+            child: GestureDetector(
+              // 表情面板打开时：点击列表空白区收起面板（阶段6 关闭交互）。
+              // translucent 不抢气泡 tap/查看器/长按菜单手势（子优先），
+              // 滑动为 drag 手势不触发 onTap → 滑列表不强制关闭面板。
+              onTap: _showEmojiPanel
+                  ? () => setState(() => _showEmojiPanel = false)
+                  : null,
+              behavior: HitTestBehavior.translucent,
             child: ListView(
                     controller: _scrollCtrl,
                     reverse: false,
@@ -962,6 +985,7 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                         );
                       }),
                     ],
+              ),
                   ),
           ),
           // .gc-input-bar 底部 sticky 输入栏（180deg transparent→abyss 30%）

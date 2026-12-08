@@ -1085,9 +1085,13 @@ class CloudApi {
   }
 
   /// 发送私信（POST /api/user/dm）
-  Future<void> sendDm({required int toUid, required String content}) async {
-    await _request('POST', '/api/user/dm',
-        body: <String, dynamic>{'toUid': toUid, 'content': content});
+  /// v2.9.17：replyToMsgId 可选（引用回复，服务端校验属会话才落库）
+  Future<void> sendDm({required int toUid, required String content, int? replyToMsgId}) async {
+    await _request('POST', '/api/user/dm', body: <String, dynamic>{
+      'toUid': toUid,
+      'content': content,
+      'replyToMsgId': ?replyToMsgId,
+    });
   }
 
   /// v2.9.11 账号注销（AGENTS.md §12）：POST /api/account/close
