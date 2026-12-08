@@ -208,6 +208,9 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
 
   Future<void> _reload({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
+    // v2.9.18：仅在合并后有新消息时才滚到底——修复 10s 轮询无条件
+    // _jumpBottom 把正在读历史的用户拽回底部的问题（空轮询不再跳）
+    final int prevLastId = _msgs.isNotEmpty ? _msgs.last.id : 0;
     try {
       final page = await _api.fetchDmMessages(widget.peerId);
       if (!mounted) return;
@@ -218,8 +221,12 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
         _loading = false;
       });
       await _saveCache();
-      // 新消息到达 → 滚到底
-      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpBottom());
+      // 新消息到达 → 滚到底（发送后 / 收到新消息 / 首次加载均覆盖；
+      // 空轮询无新消息 → 保持当前阅读位置）
+      final bool hasNew = _msgs.isNotEmpty && _msgs.last.id > prevLastId;
+      if (hasNew) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _jumpBottom());
+      }
     } on ApiException {
       if (!mounted) return;
       setState(() => _loading = false);

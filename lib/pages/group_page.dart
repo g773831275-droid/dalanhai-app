@@ -576,6 +576,12 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   Future<void> _loadOlder() async {
     setState(() => _loadingOlder = true);
     final before = _msgs.first.msgId;
+    // v2.9.18：插入前记录视口基准（修复历史加载后跳底 bug——
+    // 旧公式 jumpTo(maxExtent - pixels + 80) 在顶部触发时 ≈ 跳到新列表底部）
+    final double oldPixels =
+        _scrollCtrl.hasClients ? _scrollCtrl.position.pixels : 0.0;
+    final double oldMax =
+        _scrollCtrl.hasClients ? _scrollCtrl.position.maxScrollExtent : 0.0;
     try {
       final older = await _api.fetchGroupMessages(widget.groupId, lastMsgId: before);
       if (!mounted) return;
@@ -593,12 +599,12 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
           ..sort(_msgIdOrder);
         _reachedEnd = older.length < 20;
       });
-      // 保持当前阅读位置：加载后向下补偿新增行高
+      // 保持当前阅读位置：列表在头部插入 → 总高度增量 = newMax - oldMax，
+      // 视口补偿到 oldPixels + 增量（与私信 _loadMore 同一公式）
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollCtrl.hasClients) {
-          _scrollCtrl.jumpTo((_scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels) < 0
-              ? 0
-              : _scrollCtrl.position.maxScrollExtent - _scrollCtrl.position.pixels + 80);
+          final double newMax = _scrollCtrl.position.maxScrollExtent;
+          _scrollCtrl.jumpTo((newMax - oldMax + oldPixels).clamp(0.0, newMax));
         }
       });
     } on ApiException {
