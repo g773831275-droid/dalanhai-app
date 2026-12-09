@@ -5,6 +5,7 @@ import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../services/dm_notify_service.dart';
 import '../services/session_store.dart';
+import '../services/sticker_manifest.dart';
 import '../theme/colors.dart';
 import '../data/seed_data.dart';
 import '../pages/auth_page.dart';
@@ -619,7 +620,8 @@ class _CloudGroupItem extends StatelessWidget {
                       Text(
                         group.lastContent.isEmpty
                             ? '${group.memberCount} 名船员 · 等待第一条消息'
-                            : group.lastContent,
+                            // v3.x sticker/image JSON 友好化：表情→【文案】、图片→[图片]，文本原样
+                            : friendlyGroupPreview(group.lastContent),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

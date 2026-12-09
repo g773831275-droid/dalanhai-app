@@ -150,6 +150,15 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
         h: p?.h ?? 0,
       );
     }
+    // v3.x sticker 引用摘要：表情→【文案】兜底【表情包】，不输出原始 JSON
+    if (orig.msgType == 'sticker') {
+      return ReplyDigest(
+        msgId: rid,
+        senderName: orig.senderName,
+        msgType: 'text',
+        excerpt: friendlyGroupPreview(orig.content),
+      );
+    }
     return ReplyDigest(
       msgId: rid,
       senderName: orig.senderName,

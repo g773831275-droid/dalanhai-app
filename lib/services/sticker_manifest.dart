@@ -3,6 +3,8 @@
 /// 消息只存 stickerId/packageId，不内嵌图片字节；用户自定义上传/收藏放二期。
 library;
 
+import 'dart:convert';
+
 class StickerPack {
   final String packageId;
   final String title;
@@ -72,4 +74,41 @@ String? stickerAssetPath(String packageId, String stickerId) {
     }
   }
   return null;
+}
+
+/// v3.x stickerId → 友好文案（闹市列表预览/引用摘要展示用，与气泡图无关）。
+/// 未知 stickerId 由调用方兜底【表情包】；新增表情记得同步补文案。
+const Map<String, String> kStickerLabels = <String, String>{
+  // pack_daily 日常
+  'grinning': '大笑', 'joy': '笑哭', 'smile': '微笑', 'heart_eyes': '花痴',
+  'thinking': '思考', 'sob': '大哭', 'rage': '暴怒', 'thumbsup': '点赞',
+  'pray': '合十', 'party': '庆祝', 'hundred': '满分', 'fire': '火',
+  'cat': '猫', 'dog': '狗', 'heart': '爱心', 'sparkles': '闪亮',
+  // pack_sea 航海
+  'anchor': '锚', 'wave': '浪', 'ship': '船', 'compass': '罗盘',
+  'map': '地图', 'island': '岛', 'sailboat': '帆船', 'octopus': '章鱼',
+  'shark': '鲨鱼', 'whale': '鲸', 'trophy': '奖杯', 'moneybag': '钱袋',
+  'zap': '闪电', 'sun': '太阳', 'milkyway': '银河', 'fish': '鱼',
+};
+
+/// 群消息 content 的列表预览友好化（闹市群条目摘要/引用摘要共用）：
+/// - sticker JSON（含 stickerId）→【文案】，未知 id 兜底【表情包】
+/// - image JSON（含 thumbKey）→ [图片]
+/// - 普通文本原样返回；解析失败原样返回（不吞内容）
+String friendlyGroupPreview(String content) {
+  final String s = content.trim();
+  if (!s.startsWith('{') || !s.endsWith('}')) return content;
+  try {
+    final dynamic j = jsonDecode(s);
+    if (j is Map<String, dynamic>) {
+      if (j['stickerId'] is String) {
+        final String? label = kStickerLabels[j['stickerId'] as String];
+        return '【${label ?? '表情包'}】';
+      }
+      if (j['thumbKey'] is String) return '[图片]';
+    }
+  } catch (_) {
+    // 非 JSON 内容原样返回
+  }
+  return content;
 }
