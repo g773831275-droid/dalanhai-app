@@ -44,7 +44,13 @@ class VersionGate {
 
   /// 启动检查。返回非 null = 需强制更新（值为「立即更新」应打开的链接）；
   /// 返回 null = 无需更新或检查失败（fail-open 放行）。
+  ///
+  /// v3.x 平台隔离（2026-12-09）：仅 Android 执行远程门比对，iOS 直接跳过——
+  /// iOS 的强制升级通道从此封死（无论 build 号与 min 大小关系），配合 ASC 自动
+  /// 递增 build 号双保险。存量 iOS 2.0.2 二进制无此分支，仍靠 build 号(21) > min
+  /// 保证不弹窗。安卓侧行为不变：code < min 照常弹（code6→7 的未来强制走本门）。
   static Future<String?> checkForceUpdate() async {
+    if (!Platform.isAndroid) return null; // 仅 Android 参与；iOS 跳过远程强制校验
     try {
       final http.Response resp = await http
           .get(Uri.parse(_configUrl))
