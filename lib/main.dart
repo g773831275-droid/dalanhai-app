@@ -60,37 +60,42 @@ void main() async {
     });
   }
 
-  // 第一轮联调：冷启动校验 token 并刷新用户档案（GET /api/user/me）。
-  //   成功 → 本地登录态与云端档案对齐（换设备登录自动同步）；
-  //   401 / 网络失败 → 静默清理或保持现状，不打断启动。
-  if (SessionStore.instance.hasToken) {
-    try {
-      final captain = await CloudApi.instance.fetchMe();
-      if (!store.isLoggedIn || store.captain?.name != captain.displayName) {
-        store.login(captain.displayName, 'phone'); // 云端档案 → 本地登录标记
-      }
-      // v2.9.5 修复头像重置：冷启动把云端 avatar（OSS 对象 key）回填本地
-      // Captain —— 旧逻辑只 login(name) 重建对象，avatar 永远丢失，
-      // 杀 App 重开后船长页/feed 头像全部回退默认首字
-      if (captain.avatar.isNotEmpty) {
-        store.updateAvatar(captain.avatar);
-      }
-      // v2.9.11：冷启动恢复登录态（含 name 相同不走 login() 的分支）——
-      // 重置打卡镜像并回填当前 uid 的云端真实值（防跨账号统计残留）
-      await refreshCheckinMirror(store);
-    } on ApiException catch (e) {
-      if (e.code == 401) {
-        // token 失效：自动登出（清本地状态 → 船长闸门重新生效）
-        await SessionStore.instance.clear();
-        store.logout();
-      }
-      // 其他错误（后端未就绪/网络）→ 静默跳过，本地登录态保持
-    } catch (_) {
-      // 网络异常等 → 静默跳过
-    }
-  }
+  // 2026-12-10 闪屏页改造：本地初始化（毫秒级）完成后立即 runApp 显示
+  // SplashPage（Logo+转圈），网络预热改由闪屏页等待——原实现把 fetchMe/
+  // refreshCheckinMirror 全阻塞在 runApp 之前，弱网下就是一段白屏/静态底图。
+  runApp(GrandBlueApp(store: store, warmUp: warmUpSession(store)));
+}
 
-  runApp(GrandBlueApp(store: store));
+/// 主页基础初始化（闪屏页等待项）：冷启动校验 token 并刷新用户档案
+/// （GET /api/user/me）。成功 → 本地登录态与云端档案对齐（换设备登录自动同步）；
+/// 401 / 网络失败 → 静默清理或保持现状，不打断启动。
+/// 超时被闪屏页兜底跳过后，本 Future 仍在后台继续跑完（增量刷新 UI）。
+Future<void> warmUpSession(DataStore store) async {
+  if (!SessionStore.instance.hasToken) return;
+  try {
+    final captain = await CloudApi.instance.fetchMe();
+    if (!store.isLoggedIn || store.captain?.name != captain.displayName) {
+      store.login(captain.displayName, 'phone'); // 云端档案 → 本地登录标记
+    }
+    // v2.9.5 修复头像重置：冷启动把云端 avatar（OSS 对象 key）回填本地
+    // Captain —— 旧逻辑只 login(name) 重建对象，avatar 永远丢失，
+    // 杀 App 重开后船长页/feed 头像全部回退默认首字
+    if (captain.avatar.isNotEmpty) {
+      store.updateAvatar(captain.avatar);
+    }
+    // v2.9.11：冷启动恢复登录态（含 name 相同不走 login() 的分支）——
+    // 重置打卡镜像并回填当前 uid 的云端真实值（防跨账号统计残留）
+    await refreshCheckinMirror(store);
+  } on ApiException catch (e) {
+    if (e.code == 401) {
+      // token 失效：自动登出（清本地状态 → 船长闸门重新生效）
+      await SessionStore.instance.clear();
+      store.logout();
+    }
+    // 其他错误（后端未就绪/网络）→ 静默跳过，本地登录态保持
+  } catch (_) {
+    // 网络异常等 → 静默跳过
+  }
 }
 
 /// iOS 掉单兜底（RewardSheet 关闭状态下到达的交易）：

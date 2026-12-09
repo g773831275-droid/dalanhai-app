@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 闪屏/启动底色：与 AppColors.abyss (#FF04101F) 一致 -->
+    <color name="launch_bg">#04101F</color>
+</resources>

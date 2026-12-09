@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart';
 import 'theme/colors.dart';
 import 'theme/theme.dart';
+import 'pages/splash_page.dart';
 import 'services/version_gate.dart';
 import 'data/data_store_provider.dart';
 import 'widgets/bottom_nav.dart';
@@ -29,9 +30,13 @@ final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 /// 大蓝海 App 根组件
 /// 管理 4 Tab 切换 + 顶栏 + 背景 + 居中 + 发布动作
 class GrandBlueApp extends StatefulWidget {
+  const GrandBlueApp({super.key, required this.store, this.warmUp});
+
   final DataStore store;
 
-  const GrandBlueApp({super.key, required this.store});
+  /// 主页基础初始化（网络预热）：SplashPage 等待它完成后进主页；
+  /// null = 无预热（测试场景），闪屏立即放行
+  final Future<void>? warmUp;
 
   @override
   State<GrandBlueApp> createState() => _GrandBlueAppState();
@@ -39,6 +44,7 @@ class GrandBlueApp extends StatefulWidget {
 
 class _GrandBlueAppState extends State<GrandBlueApp> {
   int _tabIndex = 0; // 0=岛屿 1=港口 2=闹市 3=船长
+  bool _splashDone = false; // 闪屏页放行（初始化就绪或 4s 兜底超时）
 
   @override
   void initState() {
@@ -336,7 +342,23 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.dark,
         navigatorKey: appNavigatorKey, // 全局导航键（EULA 等根层弹窗的 context 来源）
-        home: Scaffold(
+        // 2026-12-10 闪屏页：初始化就绪或 4s 兜底超时后放行主页；
+        // VersionGate 检查在 initState 立即启动，命中更新框直接盖在闪屏上
+        home: _splashDone
+            ? _buildShell()
+            : SplashPage(
+                initFuture: widget.warmUp ?? Future<void>.value(),
+                onDone: () {
+                  if (mounted) setState(() => _splashDone = true);
+                },
+              ),
+      ),
+    );
+  }
+
+  /// 主壳：顶栏 + 4 Tab + 底部导航（原 home 内容原样搬入，逻辑零改动）
+  Widget _buildShell() {
+    return Scaffold(
           backgroundColor: AppColors.abyss,  // 防止 IndexedStack 边缘露出 Material 黑色
           body: Stack(
             children: [
@@ -367,8 +389,6 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
             onTabSelected: _onTabSelected,
             onCompose: _onCompose,
           ),
-        ),
-      ),
     );
   }
 }
