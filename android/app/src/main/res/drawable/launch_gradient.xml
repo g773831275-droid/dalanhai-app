@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 冷启动纵向三色深海渐变（2026-12-10 闪屏改版）：顶 #04101F → 中 #072A44 → 底 #0A3D62，
-     angle=270 即 top→bottom，与 Flutter SplashPage / iOS LaunchScreen 同款 -->
+<!-- 冷启动纵向深海军蓝渐变（漫画风品牌启动页）：顶 #0B1F3A → 底 #071528，
+     与 Flutter SplashPage / iOS LaunchScreen 同款；装饰由 Flutter 层统一渲染 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
     <gradient
         android:angle="270"
-        android:startColor="#04101F"
-        android:centerColor="#072A44"
-        android:endColor="#0A3D62"
+        android:startColor="#0B1F3A"
+        android:endColor="#071528"
         android:type="linear" />
 </shape>

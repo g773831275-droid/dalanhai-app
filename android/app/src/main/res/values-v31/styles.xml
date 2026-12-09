@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+ 系统闪屏（SplashScreen API）：静态 windowBackground 在此被
-     系统接管，需单独指定背景色与图标，否则默认白底 + 裸图标造成视觉断裂 -->
+<!-- Android 12+ 系统闪屏（SplashScreen API）：背景用渐变顶色衔接首帧；
+     图标用 1dp 透明占位（需求移除图标）；导航栏透明 + 深色底（edge-to-edge） -->
 <resources>
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
         <item name="android:windowSplashScreenBackground">@color/launch_bg</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@color/launch_bg</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

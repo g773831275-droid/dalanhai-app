@@ -2,11 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../theme/colors.dart';
-
-/// 闪屏页（2026-12-10 v2.0.6 新增；同日改版：深海渐变底 + 金色大字）
+/// 闪屏页（2026-12-10 v2.0.6；同日二次改版：深海军蓝 × 帝国金漫画风）
 ///
-/// 职责：纵向深海三色渐变 + 居中金色粗体「大蓝海」，等待核心数据就绪再进主页。
+/// 职责：深海军蓝纵向渐变 + 居中帝国金粗体「大蓝海」（漫画标题字：粗重、
+/// 深色投影、金渐变高亮），少量金色放射线/暗点做氛围；等待核心数据就绪进主页。
 /// - [initFuture]：主页基础初始化（会话档案对齐 + 打卡镜像回填），由 main.dart
 ///   注入；完成即跳转主页
 /// - 安全兜底：最长等待 [timeout]（4s）超时强制进主页，防无限等待；
@@ -14,9 +13,9 @@ import '../theme/colors.dart';
 ///   增量刷新 UI，不丢数据）
 /// - 热启动跳过：冷启动后用户切后台再切回（resumed）→ 直接完成跳过等待；
 ///   主页就绪后本页已卸载，后台往返不再经过闪屏
-/// - 视觉：LinearGradient 顶 #04101F / 中 #072A44 / 底 #0A3D62，与 Android
-///   windowBackground（launch_gradient shape）/ iOS LaunchScreen（SplashGradient
-///   铺满图）三端同源，全程无白屏；文字统一由 Flutter 渲染保证双端一致
+/// - 视觉：LinearGradient 顶 #0B1F3A / 底 #071528，与 Android windowBackground
+///   / iOS LaunchScreen 三端同源；全程 edge-to-edge（原生 theme 导航栏透明 +
+///   不强制对比色），渐变延伸到系统栏后面，无白屏无白条
 class SplashPage extends StatefulWidget {
   const SplashPage({
     super.key,
@@ -72,26 +71,56 @@ class _SplashPageState extends State<SplashPage> with WidgetsBindingObserver {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: <Color>[
-            Color(0xFF04101F), // 顶：abyss
-            Color(0xFF072A44), // 中
-            Color(0xFF0A3D62), // 底
-          ],
-          stops: <double>[0.0, 0.5, 1.0],
+          colors: <Color>[Color(0xFF0B1F3A), Color(0xFF071528)],
         ),
       ),
       child: const Center(
-        child: Text(
+        child: _BrandTitle(),
+      ),
+    );
+  }
+}
+
+/// 品牌标题：双层文字——底层暗蓝黑厚投影，顶层帝国金渐变（顶亮 #F4D27A →
+/// 底 #D4AF37），粗重漫画标题感；显式 TextDecoration.none 阻断继承残留
+class _BrandTitle extends StatelessWidget {
+  const _BrandTitle();
+
+  static const TextStyle _base = TextStyle(
+    fontSize: 56,
+    fontWeight: FontWeight.w900,
+    letterSpacing: 8,
+    height: 1.1,
+    decoration: TextDecoration.none,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        // 深色投影层（暗蓝黑 #050D1A）
+        Text(
           '大蓝海',
-          style: TextStyle(
-            fontSize: 52,
-            fontWeight: FontWeight.w800,
-            color: AppColors.gold,
-            letterSpacing: 6,
-            decoration: TextDecoration.none,
+          textAlign: TextAlign.center,
+          style: _base.copyWith(
+            color: const Color(0xFF050D1A),
+            shadows: const [
+              Shadow(color: Color(0xFF050D1A), blurRadius: 18, offset: Offset(0, 6)),
+            ],
           ),
         ),
-      ),
+        // 鎏金渐变前景层
+        ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (Rect bounds) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[Color(0xFFF4D27A), Color(0xFFD4AF37)],
+          ).createShader(bounds),
+          child: const Text('大蓝海', style: _base),
+        ),
+      ],
     );
   }
 }
