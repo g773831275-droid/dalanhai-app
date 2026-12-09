@@ -811,9 +811,12 @@ class CloudApi {
     String? signedTransaction,
   }) async {
     final data = await _request('POST', '/api/pay/apple/verify', body: <String, dynamic>{
-      ?outTradeNo: outTradeNo,
-      ?receipt: receipt,
-      ?signedTransaction: signedTransaction,
+      // v3.2.1 修复：空感知必须放在 value 上（'key': ?value = 值为 null 时省略条目）。
+      // 原写法 {?value: value} 会把运行时值当 key —— 实发 body 变成 {"<JWS>": "<JWS>"}，
+      // 服务端读不到 signedTransaction/receipt → 恒返回「缺少支付凭证」（2026-12-09 抓包实锤）
+      'outTradeNo': ?outTradeNo,
+      'receipt': ?receipt,
+      'signedTransaction': ?signedTransaction,
     }) as Map<String, dynamic>;
     return (data['status'] as String?) ?? 'PAID';
   }
