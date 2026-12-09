@@ -44,7 +44,13 @@ class VersionGate {
 
   /// 启动检查。返回非 null = 需强制更新（值为「立即更新」应打开的链接）；
   /// 返回 null = 无需更新或检查失败（fail-open 放行）。
+  ///
+  /// v3.x 平台隔离（2026-12-09）：仅 Android 强制升级。iOS 直接跳过强制拦截
+  /// （minSupported 仍会下发，但 iOS 不消费不弹窗；软提示通道预留后续版本实现）。
+  /// 风险对齐：存量 iOS 2.0.2/2.0.3 二进制内是旧全局逻辑（无此跳过分支），
+  /// 远程抬 minSupported=6 时这批 iOS 仍会弹强制框——平台分支只保护装了新包的用户。
   static Future<String?> checkForceUpdate() async {
+    if (Platform.isIOS) return null; // iOS：跳过强制门槛（软提示后续版本再加）
     try {
       final http.Response resp = await http
           .get(Uri.parse(_configUrl))
