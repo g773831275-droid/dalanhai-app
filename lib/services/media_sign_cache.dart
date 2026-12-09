@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'cloud_api.dart';
 import 'media_rules.dart';
+import '../data/media_path_map_db.dart';
+// 缓存管理器实例（惰性清理时校验磁盘缓存文件是否存在）
+import '../widgets/net_image.dart'
+    show ChatImageCacheManager, MediaImageCacheManager;
 
 /// media/sign 时效签名 URL 缓存（v2.6 防爬渲染链路的客户端侧）
 ///
@@ -58,38 +62,92 @@ class MediaSignCache {
 
   /// 裸 key（头像等）→ 签名结果
   final Map<String, SignedKeyMedia> _keyCache = <String, SignedKeyMedia>{};
-  final Map<String, Future<String?>> _keyInFlight = <String, Future<String?>>{};
+  final Map<String, Future<SignedKeyMedia?>> _keyInFlight =
+      <String, Future<SignedKeyMedia?>>{};
 
   bool _fresh(SignedPostMedia m) =>
       m.expiresAt - MediaRules.signUrlRefreshMarginSec * 1000 >
       DateTime.now().millisecondsSinceEpoch;
 
   /// 取某帖第 [index] 张附件的时效 URL（多图帖 index < attachKeys.length）。
-  /// 过期自动重取；missing（未过审/已清理/无权限/网络失败）返回 null → 占位图。
+  /// 过期自动重取；missing（未过审/已清理/无权限）返回 null → 占位图。
+  /// 签名请求网络失败（离线/超时）→ 查持久映射兜底：稳定 path + 磁盘缓存
+  /// 文件存在才返回（离线展示已缓存图片），否则仍占位。
   Future<String?> urlFor(int postId, {int index = 0}) async {
     final SignedPostMedia? cached = _cache[postId];
     if (cached != null && _fresh(cached)) {
       return index < cached.urls.length ? cached.urls[index] : null;
     }
-    final SignedPostMedia? fresh = await _refresh(postId);
-    if (fresh == null) return null;
-    return index < fresh.urls.length ? fresh.urls[index] : null;
+    SignedPostMedia? fresh;
+    bool networkFailed = false;
+    try {
+      fresh = await _refresh(postId);
+    } on ApiException {
+      networkFailed = true;
+    }
+    if (fresh != null && index < fresh.urls.length) {
+      return fresh.urls[index];
+    }
+    // fresh==null 且请求成功 = 链路明确 missing（未过审/已清理）→ 占位不兜底
+    if (networkFailed) return _offlineStablePath('post:$postId:$index');
+    return null;
   }
 
+  /// 内部签名请求（去重并发）。ApiException **向上传播**——由 urlFor /
+  /// prefetch 区分「网络失败」与「missing」；成功后同步落持久映射。
   Future<SignedPostMedia?> _refresh(int postId) {
     return _inFlight.putIfAbsent(postId, () async {
       try {
         final Map<int, SignedPostMedia> r = await _api.signMedia(<int>[postId]);
         final SignedPostMedia? m = r[postId];
         final SignedPostMedia? mapped = m == null ? null : _mapPostMedia(m);
-        if (mapped != null) _cache[postId] = mapped;
+        if (mapped != null) {
+          _cache[postId] = mapped;
+          unawaited(_persistPostMap(postId, mapped.urls));
+        }
         return mapped; // 返回值与缓存同口径（渲染域名已映射）
-      } on ApiException {
-        return null; // 401/429/网络失败 → 占位图（不抛出，渲染层兜底）
       } finally {
         _inFlight.remove(postId);
       }
     });
+  }
+
+  /// 帖子多图逐张落映射（`post:<postId>:<index>` → 稳定 path，无签名参数）
+  Future<void> _persistPostMap(int postId, List<String> urls) async {
+    for (int i = 0; i < urls.length; i++) {
+      await MediaPathMapDb.instance.upsert('post:$postId:$i', urls[i]);
+    }
+  }
+
+  /// 离线兜底：查持久映射取稳定 path。惰性清理——对应磁盘缓存文件不存在
+  /// （从未加载/已被淘汰/系统清理）→ 删该条映射 + 返回 null 保持占位。
+  Future<String?> _offlineStablePath(String mediaKey) async {
+    try {
+      final String? stable = await MediaPathMapDb.instance.stablePathOf(mediaKey);
+      if (stable == null || stable.isEmpty) return null;
+      final bool cached = await _diskHas(stable);
+      if (!cached) {
+        await MediaPathMapDb.instance.delete(mediaKey);
+        return null;
+      }
+      return stable;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 磁盘缓存文件存在性（忽略内存层，帖子/头像与群聊两个 manager 都查）
+  Future<bool> _diskHas(String url) async {
+    try {
+      final f1 = await MediaImageCacheManager.instance
+          .getFileFromCache(url, ignoreMemCache: true);
+      if (f1 != null) return true;
+      final f2 = await ChatImageCacheManager.instance
+          .getFileFromCache(url, ignoreMemCache: true);
+      return f2 != null;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 列表页批量预热（≤30 帖/批，一次签名换整页，减少请求）
@@ -101,7 +159,11 @@ class MediaSignCache {
     if (need.isEmpty) return;
     try {
       final Map<int, SignedPostMedia> r = await _api.signMedia(need);
-      _cache.addAll(r.map((k, v) => MapEntry(k, _mapPostMedia(v))));
+      r.forEach((k, v) {
+        final mapped = _mapPostMedia(v);
+        _cache[k] = mapped;
+        unawaited(_persistPostMap(k, mapped.urls));
+      });
     } on ApiException {
       // 预热失败不阻塞渲染，单帖渲染时会再试
     }
@@ -124,7 +186,11 @@ class MediaSignCache {
       final batch = need.sublist(i, (i + 10).clamp(0, need.length));
       try {
         final Map<String, SignedKeyMedia> r = await _api.signKeys(batch);
-        _keyCache.addAll(r.map((k, v) => MapEntry(k, _mapKeyMedia(v))));
+        r.forEach((k, v) {
+          final mapped = _mapKeyMedia(v);
+          _keyCache[k] = mapped;
+          unawaited(MediaPathMapDb.instance.upsert('key:$k', mapped.url));
+        });
       } on ApiException {
         // 批量预热失败不阻塞渲染，单 key 渲染时会再试
       }
@@ -139,20 +205,35 @@ class MediaSignCache {
   }
 
   /// v2.7：裸 key 时效 URL（头像等非帖子绑定资源，走 media/sign keys 参数）。
-  /// 与帖子附件同口径：过期自动重取，失败返回 null → 上层渲染占位。
+  /// 与帖子附件同口径：过期自动重取；网络失败 → 持久映射兜底（同 urlFor）。
   Future<String?> urlForKey(String key) async {
     if (key.isEmpty) return null;
     final SignedKeyMedia? cached = _keyCache[key];
     if (cached != null && _keyFresh(cached)) return cached.url;
+    SignedKeyMedia? mapped;
+    bool networkFailed = false;
+    try {
+      mapped = await _refreshKey(key);
+    } on ApiException {
+      networkFailed = true;
+    }
+    if (mapped != null) return mapped.url;
+    if (networkFailed) return _offlineStablePath('key:$key');
+    return null; // 链路明确 invalid → 占位
+  }
+
+  /// 裸 key 签名请求（去重并发）。ApiException 向上传播；成功落持久映射。
+  Future<SignedKeyMedia?> _refreshKey(String key) {
     return _keyInFlight.putIfAbsent(key, () async {
       try {
         final Map<String, SignedKeyMedia> r = await _api.signKeys(<String>[key]);
         final SignedKeyMedia? m = r[key];
         final SignedKeyMedia? mapped = m == null ? null : _mapKeyMedia(m);
-        if (mapped != null) _keyCache[key] = mapped;
-        return mapped?.url; // 与缓存同口径（渲染域名已映射）
-      } on ApiException {
-        return null; // 401/429/网络失败 → 占位
+        if (mapped != null) {
+          _keyCache[key] = mapped;
+          unawaited(MediaPathMapDb.instance.upsert('key:$key', mapped.url));
+        }
+        return mapped; // 与缓存同口径（渲染域名已映射）
       } finally {
         _keyInFlight.remove(key);
       }
@@ -164,6 +245,9 @@ class MediaSignCache {
       DateTime.now().millisecondsSinceEpoch;
 
   /// 退出登录 / 切换账号时清空（签名与用户绑定）
+  /// 持久映射表 media_path_map **不删**：与磁盘缓存文件同生命周期（path 是
+  /// 剥离签名的公开形态，不含 token，跨账号同 path），登出清理它反而会导致
+  /// 重登后离线兜底失效。
   void clear() {
     _cache.clear();
     _inFlight.clear();
