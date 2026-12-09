@@ -44,13 +44,7 @@ class VersionGate {
 
   /// 启动检查。返回非 null = 需强制更新（值为「立即更新」应打开的链接）；
   /// 返回 null = 无需更新或检查失败（fail-open 放行）。
-  ///
-  /// v3.x 平台隔离（2026-12-09）：仅 Android 强制升级。iOS 直接跳过强制拦截
-  /// （minSupported 仍会下发，但 iOS 不消费不弹窗；软提示通道预留后续版本实现）。
-  /// 风险对齐：存量 iOS 2.0.2/2.0.3 二进制内是旧全局逻辑（无此跳过分支），
-  /// 远程抬 minSupported=6 时这批 iOS 仍会弹强制框——平台分支只保护装了新包的用户。
   static Future<String?> checkForceUpdate() async {
-    if (Platform.isIOS) return null; // iOS：跳过强制门槛（软提示后续版本再加）
     try {
       final http.Response resp = await http
           .get(Uri.parse(_configUrl))
@@ -76,6 +70,43 @@ class VersionGate {
       return (a is String && a.isNotEmpty) ? a : _androidStoreUrl;
     } catch (_) {
       // fail-open：任何异常（断网/超时/解析失败）都放行进入 App
+      return null;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // Android 专属硬编码强制升级门（2026-12-09，独立于远程 version.json）
+  // ═══════════════════════════════════════════════════════════════
+  // 设计动机：远程 minSupportedVersionCode 是单字段全局门槛，iOS 存量包
+  // （2.0.2/2.0.3）也消费它——抬远程值会连带弹 iOS 强制框。故 Android 强制
+  // 升级改走客户端硬编码，version.json 全程不动，iOS 任何版本不受影响。
+  //
+  // 规则：仅 Android；本地 buildNumber < ANDROID_MIN_FORCE_CODE → 强制更新
+  // 跳官网 APK 下载页。iOS 不进入本方法，远程门控主流程保持原样零改动。
+  //
+  // ⚠️ 已知边界（如实对齐）：
+  // - 硬编码调整门槛需要发新版客户端（无法远程改）；
+  // - 存量 Android 旧包（code3/5）不含本判断，它们不被本机制强制——
+  //   老用户升级依赖自然更新/客服引导/官网公告；
+  // - 当前 ANDROID_MIN_FORCE_CODE=6，code6 包自身 6≥6 放行，本门对
+  //   现网任何包都不触发，纯为后续版本（code7 起）预留的强制升级通道。
+  /// Android 强制升级目标 versionCode（硬编码；调整需发新版客户端）
+  static const int androidMinForceCode = 6;
+
+  /// Android 强制更新跳转地址（官网 APK 下载页）
+  static const String _androidForceUrl = 'https://idalanhai.top';
+
+  /// Android 专属强制升级检查。返回非 null = 需强制更新（跳转链接）；
+  /// 非 Android 平台恒返回 null（iOS 完全不走此逻辑）。
+  static Future<String?> checkAndroidForceUpdate() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final PackageInfo info = await PackageInfo.fromPlatform();
+      final int localCode = int.tryParse(info.buildNumber) ?? 0;
+      if (localCode >= androidMinForceCode) return null;
+      return _androidForceUrl;
+    } catch (_) {
+      // fail-open：与远程门控同口径，异常放行不卡死
       return null;
     }
   }

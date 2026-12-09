@@ -68,10 +68,21 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
   }
 
   /// v2.9.13：启动远程版本检查。
-  /// VersionGate.fail-open（断网/解析失败放行）；命中 minSupportedVersionCode
-  /// 弹不可关闭强制更新框（barrierDismissible=false + PopScope 拦返回键），
+  /// v3.x：Android 专属硬编码强制门优先（独立于远程 version.json，
+  /// iOS 恒不触发）；硬门未命中才走远程 minSupportedVersionCode 检查
+  /// （主流程原样保留，version.json 维持 latest=5/min=5 时 iOS/新 Android 均放行）。
+  /// VersionGate.fail-open（断网/解析失败放行）；命中弹不可关闭强制更新框
+  /// （barrierDismissible=false + PopScope 拦返回键），
   /// 「立即更新」按平台分流外部打开（iOS=App Store / Android=官网下载页）。
   Future<void> _checkForceUpdate() async {
+    // Android 硬编码门（ANDROID_MIN_FORCE_CODE=6）：仅 Android 参与，
+    // iOS 在方法内直接返回 null，远程检查仍会继续执行（主流程不变）
+    final String? hardUrl = await VersionGate.checkAndroidForceUpdate();
+    if (!mounted) return;
+    if (hardUrl != null) {
+      _showForceUpdateDialog(hardUrl);
+      return; // 硬门已命中，短路远程检查防双弹窗叠加
+    }
     final String? url = await VersionGate.checkForceUpdate();
     if (!mounted || url == null) return;
     _showForceUpdateDialog(url);
