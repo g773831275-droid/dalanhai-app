@@ -68,6 +68,7 @@ class PostNetworkImage extends StatelessWidget {
       errorIcon: Icons.hide_image_outlined,
       errorWidget: errorWidget,
       viewerMode: viewerMode,
+      cacheManager: MediaImageCacheManager.instance,
     );
   }
 }
@@ -103,6 +104,7 @@ class AvatarNetworkImage extends StatelessWidget {
       diskMaxSide: _diskMaxSide,
       errorIcon: Icons.person_outline,
       errorWidget: errorWidget,
+      cacheManager: MediaImageCacheManager.instance,
     );
   }
 }
@@ -130,7 +132,8 @@ class _CachedNetImage extends StatelessWidget {
   final Widget? errorWidget;
   final bool viewerMode;
 
-  /// null = 全局默认 manager（帖子/头像链路）；群聊传入独立 ChatImageCacheManager
+  /// null = 全局默认 manager；帖子/头像传独立 MediaImageCacheManager，
+  /// 群聊传独立 ChatImageCacheManager —— 两条链路互不淘汰
   final BaseCacheManager? cacheManager;
 
   @override
@@ -193,11 +196,36 @@ class _NetPlaceholder extends StatelessWidget {
   }
 }
 
+/// 帖子/头像独立磁盘缓存管理器（2026-12-10：从「CE 默认 manager」改为显式实例）
+///
+/// 独立实例语义：CE 版 DefaultCacheManager 无 cacheKey 参数（Hive box 全局
+/// 共享），与群聊链路（ChatImageCacheManager，4 天 TTL）各自独立——TTL
+/// 配置互不外溢。
+///
+/// 配置语义（2026-12-10 显式调参，与 CE 源码默认值区分）：
+/// - stalePeriod=30 天：帖子图片/头像为社区内容，本地图保留更久；
+///   CE 默认值实际是 7 天（default_cache_manager.dart _kDefaultStalePeriod），
+///   此前注释误写「30 天」已修正——非默认行为，是本类显式传入。
+/// - maxNrOfCacheObjects=500：CE 默认 200 偏小（帖子多图 + 头像批量预热
+///   一轮列表即超限，旧图被 TtlCleanupStrategy 淘汰 → 杀后台重进真重下），
+///   调至 500 后缩略图副本体积上界约 50MB 量级，可接受。
+/// - 群聊 ChatImageCacheManager（4 天 TTL / 500 对象）保持原配置不动。
+class MediaImageCacheManager extends DefaultCacheManager {
+  MediaImageCacheManager._()
+      : super(
+          stalePeriod: const Duration(days: 30),
+          maxNrOfCacheObjects: 500,
+        );
+
+  static final MediaImageCacheManager instance = MediaImageCacheManager._();
+}
+
 /// 群聊图片独立磁盘缓存管理器（v2.9.16 图片本地缓存）
 ///
 /// 独立缓存空间：CE 版 DefaultCacheManager 无 cacheKey 参数（Hive box 全局
 /// 共享），通过独立 cacheDirectoryProvider/metadataDirectoryProvider 实现与
-/// 帖子/头像链路（默认 manager，30 天 TTL）的完全隔离——群聊 TTL 配置不外溢。
+/// 帖子/头像链路（MediaImageCacheManager，30 天 TTL）的完全隔离——群聊
+/// TTL 配置不外溢。
 ///
 /// 配置语义（硬约束，如实陈述，不得夸大）：
 /// - stalePeriod=4 天是「兜底淘汰」而非「精确过期」：OSS chat/ 对象 7 天真删
