@@ -67,6 +67,8 @@ dalanhai-app/
 │   │   ├── data_store.dart             # DataStore（ChangeNotifier，全局状态管理；**v2.9.11 关键：本地存档 dalanhai_v2 设备级单份，账号维度数据必须经 resetCheckinMirror() 会话边界重置——login()/logout()/main.dart 冷启动三处已挂，新增账号维度数据照此办理，见 §7 账号数据隔离坑**；v2.9.12：_persist 改 400ms 防抖 + catchError，clearAll 先取消定时器防旧数据回写，勿改回同步直写）
 │   │   ├── data_store_provider.dart    # InheritedNotifier 注入
 │   │   ├── seed_data.dart              # 7 条种子帖 + 70+ 敏感词 + 6 群定义 + 种子消息 + filterText()
+│   │   ├── group_message_db.dart       # v2.9.14 群聊本地库（messages+group_meta 双表按 uid 分库 group_chat_<uid>.db，msg_id 游标；onUpgrade 迁移必须 PRAGMA table_info 取列名，见 §7 陷阱 12）
+│   │   ├── media_path_map_db.dart      # 2026-12-10 离线图片映射库：media_path_map(mediaKey/stablePath/updatedAt) 单表独立库，MediaSignCache 离线兜底数据源（零签名 token 落盘）
 │   │   └── auth_service.dart           # 认证服务（dev 本地模式，prod 接 SMS）
 │   ├── services/                      # v2.6.1 媒体上传规范 + 云端对接层
 │   │   ├── media_rules.dart           # 媒体规范常量（与后端 MEDIA_RULES 对齐：10MB/2048/4张、30MB/30s/1条）
@@ -99,7 +101,8 @@ dalanhai-app/
 │   │   ├── notification_list_page.dart # v2.9.9 消息中心（4 类互动通知聚合 + 全部已读）
 │   │   ├── forgot_password_page.dart   # v2.9.9 密码找回（三步流：账号→验证码→新密码）
 │   │   ├── password_settings_page.dart # v2.9.9 密码设置（设置/修改密码）
-│   │   └── profile_page.dart           # v2.9.9 补设密码的昵称补充页
+│   │   ├── profile_page.dart           # v2.9.9 补设密码的昵称补充页
+│   │   └── splash_page.dart            # 2026-12-10 开屏页：铺满品牌启动图 + 等待 warmUpSession 就绪跳主页（4s 超时兜底/热启动 resumed 跳过；改启动逻辑前必读 §6 Splash 链路条目）
 │   └── widgets/
 │       ├── bottom_nav.dart             # 4 Tab + 居中凸起金色「+」发布按钮
 │       ├── glass_card.dart             # 玻璃拟态卡片
@@ -128,6 +131,7 @@ dalanhai-app/
 │   ├── fonts/Cinzel-Variable.ttf       # Cinzel 字体（125KB）
 │   └── images/
 │       ├── icon.png                    # 品牌图标（帆船+灯塔+巨浪+海鸥，1024×1024）
+│       ├── splash_brand.png            # 2026-12-10 品牌启动图（1080×2400 Pillow 预渲染，三端同源，重新生成方式见 §6 Splash 链路）
 │       └── wechat-qr.jpg               # 客服微信二维码（H5 复用）
 ├── android/                            # Android 工程（已配置 release signing 结构 + 国内镜像）
 ├── ios/                                # iOS 工程（Info.plist 5 项合规已加：加密声明/全屏/竖屏/相机/相册权限）
@@ -250,8 +254,11 @@ dalanhai-app/
 | **2026-11-28 冲刺（v2.9.13 私信全链路上线生产 + deploy-1128.sh 一键部署）** | ①**双账号 DM 全链路 Pixel7 验收通过**（通知即时/未读角标/历史聚合/分页/掉单兜底轮询，见 §11.5）；②**生产部署脚本化** `dalanhai-deploy/grandblue-deploy-1128/deploy-1128.sh`：备份→scp 覆盖→pm2 restart→4 项验收（unread 401/登录 {total,last}/老接口回归/JWS 400 拒绝）→失败自动回滚，验收 7/7（备份锚点 index.js.bak.20261128-230607）；**⚠️ 部署文档过期信息实锤：生产 pm2 进程名=grandblue、目录=/opt/grandblue、端口=8080（文档里 ugc-api/ugc-backend 均不存在）**；③安全组出口 IP 白名单临时规则流程跑通（部署时放行 112.10.221.95/32，验收后删除） |
 | **2026-11-29 冲刺（群聊实时资料 + 昵称兜底 + 时间格式 + 文案删除 + 键盘收起，后端 3 次生产部署全过验收）** | ①**群聊头像/昵称快照型 bug 修复**（根因 A 快照：group_msg 落库冗余 sender_name/avatar、groupMsgJSON 返快照）→ groupProfileResolver 每请求缓存 Map + senderUid 实时读 users（快照列保留仅审计，旧消息零迁移渲染即实时；closed 落库匿名值自然兼容）；②**昵称兜底「船员」→「船长+uid」**：后端 4 接口源头兜底（groupMsgJSON/DM peer/通知 actorNickname/profile，trim 空判）+ 前端 7 处 `?? '船员'` 改船长+id（CloudGroupMessage fromJson 空串也兜；authorJSON 不动——前端已有船长N 拼接约定）；③**私信时间格式**：先当天/跨天分支（HH:mm / MM-dd HH:mm）→ 产品要求**统一 yyyy-MM-dd HH:mm**；服务端时间戳核对 = dm_messages/group_msg.created_at 均 Unix 毫秒（UTC 绝对时间），fromMillisecondsSinceEpoch 即 toLocal 语义无时区陷阱；Pixel7 时区对照验收（UTC 显示 2026-11-28 18:26 ↔ 切 Asia/Shanghai 同消息变 2026-11-29 02:26，+8h toLocal 生效）；④**支持者徽章感谢信页删退款提示**（iOS 端由 App Store 购买…整句删除 + 连带删 dart:io Platform import 与 isAndroid getter 防 unused_import）⑤**键盘点空白收不起 bug**（四场景全修）：新增 lib/widgets/keyboard_dismiss.dart 统一回调 unfocusOnTapOutside（**unfocus + TextInput.hide 双保险**——composer 自定义 focusNode 出现「焦点已清但 IME 残留」）+ 5 处 TextField 挂 onTapOutside（composer 正文/post_detail 评论框+_askText 弹窗/group_page/dm_chat_page）；生产部署三次（bak.20261129-004202/020400/183332/193015），每次验收 7/7；**后端生产实测确认 bug1 生效：uid27（空昵称）群消息渲染「船长27」、closed uid12 渲染「已注销用户」不被覆盖** |
 | **2026-12-09/10 冲刺（IAP 修复 + 版本门槛双轨制 + 群聊历史两 bug 修复 + ESA 破缓存，详见 §7 新增陷阱 11~17）** | ①**IAP「缺少支付凭证」根因修复（c617ef0）**：verifyAppleIapReceipt 请求体 `{?outTradeNo: outTradeNo,...}` 空感知语法把运行时值当 map key，实发 body=`{"<完整JWS>":"<完整JWS>"}` → 服务端恒 400；修复=空感知移到 value 位（`'key': ?value`）。生产 tcpdump 抓包 + dart run 语义实验双重实锤，全仓审计仅此一处踩坑。交易未 finish → 同商品再购被 storekit_duplicate_product_object 拒（弹窗不再出现秒报「支付未完成」）的连带现象一并解释。测试扣款未落地无需退款。②**版本门槛双轨制**：`ea882f1` Android 专属硬编码门（ANDROID_MIN_FORCE_CODE=6，仅 Android、fail-open 同口径、app.dart 硬门优先命中短路远程检查防双弹窗）+ `8855829` 原版远程门 `!Platform.isAndroid` 早退（iOS 永久封死远程强制通道）。**version.json 现网 latest=6/min=6（2026-12-09 21:50 生效）**——抬门槛前提=iOS 实际 build 号（ASC 自动递增，2.0.2 分发版=21）≥ 新 min，已实证无感。③**群聊历史两 bug 修复（b269556，双端双版本实证）**：①onUpgrade v1→v2 `query(limit:0)` 恒空行集 + `cols.first` 必抛 StateError → 从 2.0.3 覆盖升级的设备本地库全废、上拉永久失效且重启无效（每次 open 重跑重崩）——改 PRAGMA table_info 直取列名（sqflite_ffi 三场景实证：老库+原码崩/老库+修复=迁移成功历史完好/全新装正常）；②新装首启 `_reachedEnd=local.length<20` 空库种子 0<20 拦死上拉（首会话失效、重进/重启才自愈）——`_pollNew` 首拉满页(≥20)重置 false。修复版 APK 已覆盖 OSS 并经 `?v=20261210` 破缓存链接全网可达。④**ESA 边缘缓存坑**：APK 覆盖上传同对象键不刷新边缘（1h+ 仍吐旧包）；**校验必须看 ETag 不看 Content-Length**（修复前后字节数巧合相同 59492323）；解法=官网下载链接加 `?v=YYYYMMDD` 破缓存键（index.html 已改）。⑤服务端联动（详见后端仓 AGENTS.md）：v2.9.17 部署 + 闹市 sticker 预览友好化 + 撤回回滚查询修复，均已上线生产 |
+| **2026-12-10（晚）冲刺（图片缓存调参 + MediaSignCache 持久化离线看图 + Splash 品牌开屏页，feat/image-cache-tuning 分支 4 commit，全部 Pixel7 AVD 在线/离线双场景验收）** | ①**图片磁盘缓存调参（c1f75fb）**：新增 `MediaImageCacheManager`（帖子/头像专用，stalePeriod 30 天 / maxNrOfCacheObjects 500；CE 4.13.2 默认实为 7 天/200，net_image.dart 旧注释「30 天 TTL」系误写已修正）——200 上限被多图帖+头像预热共享，一轮刷列表即超限触发 TtlCleanupStrategy 淘汰→杀后台重进被淘汰图真重下；群聊 `ChatImageCacheManager`（4 天/500）保持不动；实测杀后台重进缓存 mtime 零变化=零重下载、深滚动反复杀后台旧图零淘汰（171/500 余量充足）。②**MediaSignCache 持久化映射（40eafd4）**：新增 `lib/data/media_path_map_db.dart` 单表 media_path_map(mediaKey/stablePath/updatedAt)（独立 sqflite 库）——只存剥离签名后的稳定渲染 path（img.idalanhai.com，**零签名 token 落盘**）；在线链路零变化（成功后同步 upsert，含 prefetch 批量）；离线兜底=签名请求 ApiException 时查表+惰性校验磁盘缓存文件存在才返回，文件不存在删映射保持占位；签名成功但 missing（未过审/已清理）不兜底；登出不清理映射表。③**MeState uid 持久化（dc9f3bc，离线链路赋能修复）**：原纯内存 uid 离线冷启动 fetchMe 失败→_myUid=0→GroupMessageDb 按 uid 分库加载被跳过→离线群页恒空；uid 落 SharedPreferences（me_state_uid_v1），登出 clear 同步清键防串号。④**Splash 品牌开屏页（c7c075e→9f4b81b+9243ba9 三轮改版终态，详见 §6 Splash 链路条目）**：main.dart 拆分（本地毫秒级初始化立即 runApp，网络预热抽 warmUpSession 交闪屏等待——原实现全阻塞 runApp 前=弱网白屏）；SplashPage 铺满 Pillow 预渲染品牌启动图（海军蓝渐变+金框+四层立体鎏金「大蓝海」）三端同源；等待就绪跳主页/4s 超时兜底/热启动跳过；放射线装饰已全部移除（敏感联想规避）；v31 系统闪屏只能纯色（SplashScreen API 限制）；导航栏透明 edge-to-edge（windowFullscreen 试验后移除——引擎窗口不 resize 上下留黑边）；VersionGate 仍在根 initState 立即启动。⑤**验证**：analyze 0 新增、回归测试 6/6 过（widget_test 两个失败 stash 对照=main 存量）；在线 feed/头像/群聊渲染行为不变（映射静默落库 41 行）、飞行模式杀后台重进群聊消息+梗图+头像离线完整渲染、删缓存文件→占位+映射惰性删除（41→40）、恢复网络自愈回补。⑥**发版策略（已确认）**：versionName 2.0.6/versionCode 6 不变，release APK 覆盖 `publish/app/grandblue-v2.0.6.apk` 待 OSS 同名覆盖上传（⚠️ 上传后官网链接必须换新 `?v=YYYYMMDD` 破缓存，陷阱 14）；version.json/index.html 不动；iOS 走 Codemagic 手动触发 ios-release；旧 code6 用户不强升需手动官网重下。**分支未合 main** |
 
 ### 🟡 待用户操作（按优先级）
+
+**（2026-12-10 晚追加）feat/image-cache-tuning 分支发布收尾**：①Android release APK（缓存调参+离线看图+品牌开屏）已覆盖 `publish/app/grandblue-v2.0.6.apk`，待确认后 OSS 同名覆盖上传——⚠️ 上传后官网下载链接必须换新 `?v=YYYYMMDD` 破缓存（陷阱 14，ETag 校验）；②Codemagic UI 手动触发 `ios-release`（build 号 ASC 自动递增，TestFlight 单独验证；如需自动传 TestFlight 把 codemagic.yaml `submit_to_testflight` 改 true）；③分支未合 main，确认后合并；④原 backlog「MediaSignCache 持久化离线看图」已销账（40eafd4），剩余 backlog 见下条 token 迁移等项不变。
 
 **（2026-12-10 追加）群聊历史修复发布收尾**：①修复版 APK（b269556，含 onUpgrade PRAGMA 修复 + `_pollNew` 重置 `_reachedEnd`）已经 `?v=20261210` 链接全网可达，官网公告可发（话术：更新最新版即可恢复历史消息，覆盖安装不丢数据——坏库用户装修复版后首次打开自动完成迁移）；②Codemagic 出 iOS build25（TestFlight 覆盖装即含双修复；存量 build24 覆盖装用户中 onUpgrade 崩溃版需装 build25 自动救回）；③已升坏用户零操作恢复验证：装修复版 → 打开群聊 → 迁移自动完成 → 历史完好（ffi 场景 B 实证）。**（2026-11-18 追加）v2.9.12 两端改动未 commit**：Flutter 端 9 项安全/性能修复 + 图片渲染域名 img.idalanhai.com 切换 + 新增 test/regression_fixes_test.dart；工作区还叠着 v2.9.11 未提交内容，建议按功能分批 commit。**下版本排期**：token 迁 flutter_secure_storage（现为 shared_preferences 明文）、auth_service 死代码清理（sendCode/verifyCode/lastSentCode 内存验证码逻辑仅本地演示，生产只该留 isValidPhone/normalizeEmail/isValidEmail）、api.idalanhai.com SSL pinning、release 包 [feed-refresh] 等 debugPrint 统一加 kReleaseMode 守卫。**验证备注**：uid23（13125557972）已实测登录态发帖图片上传全链路（PUT 走 OSS 原始域名、渲染走 CDN）+ 私信/群聊轮询后台停前台恢复 + 匿名图片放行回归（media/sign 匿名 200、受保护接口仍 401，2026-11-18 下午）；群聊「发送消息」UI 自动化未覆盖（模拟器 input text 焦点问题），建议手点一次。
 
@@ -374,6 +381,25 @@ dalanhai-app/
 - **焦点取舍（实测定版）**：搜索框 `autofocus: true`（弹窗弹出光标即进搜索框，直接打字）——代价是主输入框删字检测在弹窗打开期间不触发，「删 @ 自动收起」由**搜索框空文本退格关弹窗**兜底（Focus.onKeyEvent）；关闭/选中后 refocus 主输入框（composer `_focusNode` / detail `_commentFocus`），键盘不收可续打
 - **去重**：AtUserPicker 结果按 `userId` 去重（`seen.add(u.userId)`）；后端 users/search 已排除 founder 系统账号（uid=1 与 uid=12 同名「大蓝海创始人」曾致列表重复）
 - composer 不记 atUserIds（`POST /api/posts` 无该参数），详情页评论才传
+
+### 图片磁盘缓存双 manager（lib/widgets/net_image.dart，2026-12-10，改缓存配置前必读）
+- `MediaImageCacheManager`（帖子/头像链路）：stalePeriod 30 天 / maxNrOfCacheObjects 500——**CE 4.13.2 默认实为 7 天/200**（旧注释「默认 30 天 TTL」系误写，已修正），200 上限被多图帖+头像批量预热共享，一轮刷列表即超限触发 TtlCleanupStrategy 淘汰 → 杀后台重进被淘汰图真重下
+- `ChatImageCacheManager`（群聊链路）：独立目录 `chat_image_cache`，4 天 TTL/500，**保持不动**；两 manager 独立目录完全隔离，TTL 配置不外溢
+- 渲染组件统一 `PostNetworkImage`/`ChatNetworkImage`/`AvatarNetworkImage`（cacheKey=剥签名稳定 URL，`_mapRenderUrl` 单点）；**全库禁止 `Image.network(`**（现有命中均为注释残留）
+
+### MediaSignCache 持久化映射（services/media_sign_cache.dart + data/media_path_map_db.dart，2026-12-10，改签名/离线逻辑前必读）
+- 表 `media_path_map(mediaKey TEXT PK, stablePath TEXT, updatedAt INT)`，独立库 media_path_map.db；**只存剥离签名后的稳定 path（img.idalanhai.com），零签名 token 落盘**
+- mediaKey 约定：帖子附件=`post:<postId>:<index>`，头像等裸 key=`key:<ossKey>`；stablePath=签名 URL 剥 query 后的稳定渲染 URL
+- 在线链路零变化：urlFor/urlForKey/_refresh/prefetch 签名成功后同步 upsert（失败不影响正常返回）
+- 离线兜底：签名请求 ApiException（网络失败）时查表 → **惰性校验磁盘缓存文件存在**（对应 manager 缓存目录内查找）才返回 stablePath；文件不存在=删该条映射+返回 null 占位（不扫全表）；签名成功但 missing（未过审/已清理/无权限）**不兜底**，维持占位语义；登出不清理映射表（与磁盘缓存同生命周期，跨账号同 path）
+- 已知边界：帖子 feed 离线回落种子数据（feed 无本地持久化，存量设计），**离线图片兜底的可达面=群聊**（本地消息库 sqflite）；离线冷启动群页可达依赖 MeState uid 持久化（见下条）
+
+### Splash 开屏链路（pages/splash_page.dart + main.dart + 双端原生层，2026-12-10，改启动/闪屏逻辑前必读）
+- **main.dart 拆分定式**：本地毫秒级初始化（DataStore.load/SessionStore.restore）完成后立即 runApp；网络预热（fetchMe 档案对齐 + refreshCheckinMirror）抽成 `warmUpSession(store)` 传给 SplashPage 等待——**勿把网络调用挪回 runApp 之前**（弱网白屏回归）
+- SplashPage：铺满 `assets/images/splash_brand.png` + 等待 initFuture → onDone 进主页；4s Timer 超时强制放行（warmUp 后台继续跑完不丢数据）；`didChangeAppLifecycleState resumed`（热启动）跳过剩余等待；主页就绪后闪屏卸载
+- 品牌图三端同源（改视觉只重生成一张图三处同步）：Android `drawable-nodpi/launch_brand.png`（LaunchTheme+**NormalTheme** windowBackground 均经 launch_background→bitmap `gravity="fill"`；1080×2400 与主流窗口同比例 1:1 无变形；⚠️ `centerCrop` 不是合法 bitmap gravity，aapt 拒绝）；iOS `SplashBrand.imageset` 铺满 LaunchScreen.storyboard；Flutter `Image.asset`。源图 Pillow 生成：深海军蓝渐变 0B1F3A→071528 + 中心径向提亮 + 极淡颗粒 + 底部暗角 + 金色双线圆角边框 + 四层立体鎏金「大蓝海」（simhei 310px 逐字 bbox 精确渐变：深蓝描边 22px/厚投影/金渐变/上缘高光）；**放射线/旭日纹类装饰禁止再加**（敏感联想规避，已两轮移除）
+- v31 系统闪屏（SplashScreen API）：`windowSplashScreenBackground=@color/launch_bg`（#0B1F3A 与品牌图顶色衔接）+ `windowSplashScreenAnimatedIcon=@drawable/splash_transparent`（1dp 透明占位顶掉 launcher icon）——**API 31+ 品牌图展示窗口=Flutter SplashPage，系统闪屏阶段（引擎首帧前 0.3-1s）只能纯色**
+- VersionGate 检查仍在根 initState 立即启动（不等待闪屏），命中更新框直接盖在闪屏上；导航栏透明/edge-to-edge 系统栏样式在 app.dart initState `SystemChrome.setSystemUIOverlayStyle`（`windowFullscreen` 勿用，见 §7 陷阱 21）
 
 ### `lib/theme/colors.dart`
 - 12 个渐变 + 20+ 颜色
@@ -614,6 +640,11 @@ Flutter 新模板只在 debug/profile manifest 给 INTERNET 权限——release 
 15. **🚨 UA 判别设备/版本不可靠**（2026-12-10 实锤）：dart:io UA 的 Dart 版本号（Dart/3.12 vs 3.13）随构建工具链变化，**不能当安卓/iOS 判别器**（Codemagic 历史构建两种都出现过）。排查线上问题时判别设备用**功能指纹**：某版本新增的接口调用（如已读回执 POST group/:id/read = 12-03 后构建才有的代码）。
 16. **🚨 AVD（沙箱内）没有真实外网**：ping/TCP 全断，远程版本门等网络依赖逻辑在 AVD 上**恒 fail-open 放行**，「无弹窗」观察可能是假阴性（硬编码门不依赖网络不受影响）。真实验证法：`adb reverse tcp:PORT tcp:PORT` + 本地起配置服务器 + debug 包 `--dart-define=VERSION_CONFIG_URL=http://127.0.0.1:PORT/version.json` 覆盖通道（release 恒走生产 URL，仅 debug 生效）。
 17. **🚨 版本门槛纪律（2026-12-09 定版）**：①iOS 包的 build 号是 **ASC 自动递增**（2.0.2 分发版=21、build24 等），与 pubspec buildNumber 无关——抬 `minSupportedVersionCode` 前必须确认 iOS 实际 build 号 ≥ 新值，否则 iOS 全量死锁（不可关闭弹窗 + App Store 无包可装）；②原版远程门已 `!Platform.isAndroid` 早退（8855829），iOS 永久不参与远程强制；③安卓另有硬编码门 `ANDROID_MIN_FORCE_CODE=6`（version_gate.dart，调门槛需发新版）；④TestFlight **覆盖升级保留数据容器**——旧版本 sqflite 库会带入新版本触发迁移（见陷阱 12），卸载重装才是全新容器；⑤现网 version.json latest=6/min=6（2026-12-09 21:50 起），官网下载链接已带 `?v=20261210`。
+18. **🚨 AVD GPU 后端长时间运行会灾难性劣化**（2026-12-10 实锤）：`hw.gpu.mode=auto` 走 host GL（GTX 1650）连续运行 1.5h+ 后单帧 20~120 秒、全部输入超时假死（点击/滑动/轮播全无响应，App 无任何 bug）；换 `-gpu host` 冷启动同样复现。**解法=冷启动 `emulator -avd Pixel_7 -gpu swiftshader_indirect -no-snapshot`**（宿主 CPU 空闲时软件渲染稳定，冷启动 40s）。判别顺序：输入「全死」先看 `logcat | grep app_time_stats` 帧耗时，再怀疑 App；App 内点击坐标生效但底部区域「死区」多半是坐标缩放错（见 19）。
+19. **🚨 截图量坐标必须按真实缩放系数**（2026-12-10 实锤）：截图预览显示宽 486px、真实 1080 → 换算系数 **×2.222 不是 ×2.0**（曾以 ×2.0 点出「底部 Tab 死区」假象排查半小时——实际全部落在按钮间隙）。流程：`adb shell wm size` + PNG 头尺寸核对 → 算系数 → 点底部 Tab 前先用中部大按钮（如发布 FAB）做点击注入测试。
+20. **🚨 adb 拉二进制文件必须 `exec-out`**（2026-12-10 实锤）：`adb shell cat` 会 LF→CRLF 污染字节（sqlite db 20480→20490，sqlite3 打不开报「file is not a database」）；用 `adb exec-out "run-as <pkg> cat <path>" > local`。热 journal/WAL 未落盘先 `am force-stop` 再拉；或 db/-journal/-wal 三件套同名配对拉回本地让 sqlite3 自动回放。
+21. **🚨 启动/闪屏链路坑（2026-12-10 实锤，改 Splash 前必读）**：①API 31+ 系统闪屏（SplashScreen API）**接管 windowBackground**，品牌图只能靠 Flutter SplashPage 展示，系统阶段只能纯色+图标（透明 1dp 占位顶掉 launcher icon）；②`Text` 在深色主题下会被 DefaultTextStyle **继承残留画出幽灵下划线**——品牌大字必须显式 `decoration: TextDecoration.none`（AVD 实锤文字下方金色横线）；③`android:windowFullscreen=true` 在 Flutter 引擎下窗口不 resize → 全屏上下留黑边（含主页），勿用，系统栏样式走 `SystemChrome.setSystemUIOverlayStyle`（immersive 模式还有首启系统提示条干扰）；④bitmap drawable 合法 gravity 只有 fill/tile/center 等枚举，**`centerCrop` 非法**（aapt 构建报错）；⑤Android/iOS 原生层与 Flutter SplashPage 用同一张品牌图三端同源，改视觉先重生成 `assets/images/splash_brand.png` 再三处同步（见 §6 Splash 条目）。
+22. **🚨 Pillow 生成中文粗体标题字**（2026-12-10 实锤）：`C:/Windows/Fonts/simhei.ttf` 黑体最粗重（msyhbd.ttc 偏细、simkai 楷体笔画细不符「粗重」；ST 系美术字体本机无）；逐字 `textbbox` 精确渐变映射（整段统一渐变会因字高差错位）；描边 `stroke_width` 与 fill 同色并入 mask 可增粗笔画（试过 +7px 观感变差已回退，用户定版不加粗）。
 
 ---
 
