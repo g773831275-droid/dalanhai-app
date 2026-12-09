@@ -632,6 +632,13 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
       final latest = await _api.fetchGroupMessages(widget.groupId);
       if (!mounted || seq != _pollSeq) return;
       if (mounted) setState(() => _loading = false); // 后台首拉完成
+      // v2.9.18 修复：以服务端真值矫正 _reachedEnd——新装首启本地库为空时
+      // _loadInitial 会把 _reachedEnd 种成 true（0<20），上拉被拦死到
+      // 重进/重启才自愈（2026-12-10 清心岛/早睡岛双端实证）。首拉成功且
+      // 满页即证明群里不止一页消息，解除拦截；不足一页则确实到头。
+      if (latest.length >= 20 && _reachedEnd) {
+        _reachedEnd = false;
+      }
       // 落库（INSERT OR REPLACE，本地已有按 msg_id 覆盖不产生重复）
       if (_myUid > 0) {
         try {

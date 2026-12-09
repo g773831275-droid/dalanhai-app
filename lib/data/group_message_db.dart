@@ -70,15 +70,14 @@ class GroupMessageDb {
         ''');
       },
       onUpgrade: (Database d, int oldV, int newV) async {
-        // v1 → v2：补列 + 建隐藏表（ALTER 幂等追加，旧消息历史不丢）
+        // v1 → v2：补列 + 建隐藏表（ALTER 幂等追加，旧消息历史不丢）。
+        // ⚠️ 列名必须用 PRAGMA table_info 直取——旧实现 query(limit:0) 恒返回
+        // 空行集，cols.first 必抛 StateError → openDatabase 失败 → 从 2.0.3
+        // 升级的设备本地库全废（2026-12-10 实锤，sqflite_ffi 三场景复现）。
         if (oldV < 2) {
-          final cols = await d.query('messages', limit: 0);
-          final names = cols.first.keys.toSet();
-          // query(limit:0) 空表也可能返回空列信息 —— 用 PRAGMA 兜底
-          if (names.isEmpty) {
-            final info = await d.rawQuery('PRAGMA table_info(messages)');
-            names.addAll(info.map((r) => r['name'] as String));
-          }
+          final info = await d.rawQuery('PRAGMA table_info(messages)');
+          final names =
+              info.map((r) => r['name'] as String).toSet();
           if (!names.contains('reply_to_msg_id')) {
             await d.execute('ALTER TABLE messages ADD COLUMN reply_to_msg_id INTEGER');
           }
