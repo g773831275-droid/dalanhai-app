@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../theme/colors.dart';
 
-/// 闪屏页（2026-12-10 v2.0.6 新增）
+/// 闪屏页（2026-12-10 v2.0.6 新增；同日改版：深海渐变底 + 金色大字）
 ///
-/// 职责：品牌 Logo + 加载转圈，等待核心数据就绪再进主页。
+/// 职责：纵向深海三色渐变 + 居中金色粗体「大蓝海」，等待核心数据就绪再进主页。
 /// - [initFuture]：主页基础初始化（会话档案对齐 + 打卡镜像回填），由 main.dart
 ///   注入；完成即跳转主页
 /// - 安全兜底：最长等待 [timeout]（4s）超时强制进主页，防无限等待；
@@ -14,8 +14,9 @@ import '../theme/colors.dart';
 ///   增量刷新 UI，不丢数据）
 /// - 热启动跳过：冷启动后用户切后台再切回（resumed）→ 直接完成跳过等待；
 ///   主页就绪后本页已卸载，后台往返不再经过闪屏
-/// - 视觉：背景 #04101F 与 Android windowBackground / iOS LaunchScreen
-///   静态底图一致，冷启动全程无白屏
+/// - 视觉：LinearGradient 顶 #04101F / 中 #072A44 / 底 #0A3D62，与 Android
+///   windowBackground（launch_gradient shape）/ iOS LaunchScreen（SplashGradient
+///   铺满图）三端同源，全程无白屏；文字统一由 Flutter 渲染保证双端一致
 class SplashPage extends StatefulWidget {
   const SplashPage({
     super.key,
@@ -66,32 +67,29 @@ class _SplashPageState extends State<SplashPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: AppColors.abyss,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Logo：与启动图标同源（assets/images/icon.png）
-            ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: Image.asset(
-                'assets/images/icon.png',
-                width: 120,
-                height: 120,
-                fit: BoxFit.cover,
-              ),
-            ),
-            const SizedBox(height: 36),
-            const SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(
-                color: AppColors.gold,
-                strokeWidth: 2.4,
-              ),
-            ),
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            Color(0xFF04101F), // 顶：abyss
+            Color(0xFF072A44), // 中
+            Color(0xFF0A3D62), // 底
           ],
+          stops: <double>[0.0, 0.5, 1.0],
+        ),
+      ),
+      child: const Center(
+        child: Text(
+          '大蓝海',
+          style: TextStyle(
+            fontSize: 52,
+            fontWeight: FontWeight.w800,
+            color: AppColors.gold,
+            letterSpacing: 6,
+            decoration: TextDecoration.none,
+          ),
         ),
       ),
     );
