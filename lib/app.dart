@@ -56,6 +56,11 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
         statusBarBrightness: Brightness.dark,
+        // 2026-12-10 闪屏改版配套：导航栏透明 + 不强制对比色（系统手势条
+        // 在深色底上弱化显示），杜绝底部白色横条
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.light,
+        systemNavigationBarContrastEnforced: false,
       ),
     );
   }
