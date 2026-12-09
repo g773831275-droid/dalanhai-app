@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'cloud_api.dart';
 
@@ -8,24 +11,60 @@ import 'cloud_api.dart';
 /// 详情页"是否本人日志"、头像跳转"自身公开预览"、船长页本人管理视角
 /// 都需要 uid —— 统一从 GET /api/user/me 拉取并缓存。
 /// 登出时必须调 [clear]（账号切换防串号）。
+///
+/// 2026-12-10 uid 持久化：原实现纯内存，离线冷启动 fetchMe 失败 → uid=0，
+/// 群聊本地消息库（GroupMessageDb 按 uid 分库）加载被跳过 → 离线群页恒空，
+/// 磁盘图片缓存离线兜底链路整段不可达。改为 SharedPreferences 持久化：
+/// 在线拉到 uid 后落盘，离线冷启动读档；登出 clear() 同步清持久键防串号。
 class MeState {
   MeState._();
   static final MeState instance = MeState._();
+
+  static const String _kUidPref = 'me_state_uid_v1';
 
   int? _uid;
 
   /// 是否已缓存 uid（同步读取，避免 UI 判断前异步等待）
   bool get hasUid => _uid != null;
 
+  /// 从持久档恢复（内存已有则跳过；失败静默——在线时 uid() 会重新拉取）
+  Future<void> _loadPersisted() async {
+    if (_uid != null) return;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final int? v = prefs.getInt(_kUidPref);
+      if (v != null && v > 0) _uid = v;
+    } catch (_) {}
+  }
+
+  Future<void> _persist(int uid) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kUidPref, uid);
+    } catch (_) {}
+  }
+
   Future<int> uid() async {
     final cached = _uid;
     if (cached != null) return cached;
+    await _loadPersisted();
+    final persisted = _uid;
+    if (persisted != null) return persisted;
     final me = await CloudApi.instance.fetchMe();
     _uid = me.id;
+    unawaited(_persist(me.id));
     return me.id;
   }
 
-  void clear() => _uid = null;
+  void clear() {
+    _uid = null;
+    unawaited(() async {
+      try {
+        final SharedPreferences prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_kUidPref);
+      } catch (_) {}
+    }());
+  }
 }
 
 /// 全局关注状态单例（v2.9.6 需求"关注状态全局实时联动"）。
