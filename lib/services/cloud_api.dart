@@ -719,6 +719,20 @@ class CloudApi {
     return CloudCaptain.fromJson(data);
   }
 
+  /// v2.9.20 活跃心跳（POST /api/active-heartbeat）：
+  /// 冷启动/回前台上报「当日打开过 App」口径，纯统计用途。
+  /// 未登录（无 token）直接跳过；失败静默吞掉——弱网/离线允许丢失，
+  /// 不弹窗、不阻塞主流程，下次冷启动或回前台自然重试。
+  /// 后端按 uid+date 幂等去重，同一天多次上报只记一条。
+  Future<void> sendActiveHeartbeat() async {
+    try {
+      if (token == null) return; // 游客态不上报
+      await _request('POST', '/api/active-heartbeat', body: <String, dynamic>{});
+    } catch (_) {
+      // 静默：统计链路不允许影响任何业务体验
+    }
+  }
+
   /// 登出（POST /api/logout，吊销当前 token 加入黑名单）。
   /// 成功或失败都不阻塞 —— UI 层收到结果后一律清空本地状态。
   Future<void> logout() async {

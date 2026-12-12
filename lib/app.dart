@@ -7,6 +7,7 @@ import 'theme/colors.dart';
 import 'theme/theme.dart';
 import 'pages/splash_page.dart';
 import 'services/version_gate.dart';
+import 'services/cloud_api.dart';
 import 'data/data_store_provider.dart';
 import 'widgets/bottom_nav.dart';
 import 'tabs/islands_tab.dart';
@@ -42,13 +43,15 @@ class GrandBlueApp extends StatefulWidget {
   State<GrandBlueApp> createState() => _GrandBlueAppState();
 }
 
-class _GrandBlueAppState extends State<GrandBlueApp> {
+class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver {
   int _tabIndex = 0; // 0=岛屿 1=港口 2=闹市 3=船长
   bool _splashDone = false; // 闪屏页放行（初始化就绪或 4s 兜底超时）
+  bool _coldStartHeartbeatSent = false; // v2.9.20 冷启动心跳只发一次
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this); // v2.9.20 活跃心跳生命周期钩子
     appTabIndex.addListener(_onAppTabIndexChanged);
     _checkForceUpdate(); // v2.9.13：启动远程版本检查（fail-open，命中弹不可关闭更新框）
     SystemChrome.setSystemUIOverlayStyle(
@@ -67,8 +70,26 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     appTabIndex.removeListener(_onAppTabIndexChanged);
     super.dispose();
+  }
+
+  /// v2.9.20 活跃心跳：
+  /// ① 冷启动 = 闪屏放行时发一次（此时 SessionStore.restore 已完成，token 就绪）
+  /// ② 回前台 = 生命周期 resumed 再发一次（同日后端幂等去重，多余上报无副作用）
+  /// 未登录/失败均在 sendActiveHeartbeat 内静默处理，绝不阻塞主流程。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      CloudApi.instance.sendActiveHeartbeat();
+    }
+  }
+
+  void _sendColdStartHeartbeat() {
+    if (_coldStartHeartbeatSent) return;
+    _coldStartHeartbeatSent = true;
+    CloudApi.instance.sendActiveHeartbeat();
   }
 
   void _onAppTabIndexChanged() {
@@ -354,7 +375,10 @@ class _GrandBlueAppState extends State<GrandBlueApp> {
             : SplashPage(
                 initFuture: widget.warmUp ?? Future<void>.value(),
                 onDone: () {
-                  if (mounted) setState(() => _splashDone = true);
+                  if (mounted) {
+                    setState(() => _splashDone = true);
+                    _sendColdStartHeartbeat(); // v2.9.20 冷启动活跃心跳
+                  }
                 },
               ),
       ),
