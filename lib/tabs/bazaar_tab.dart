@@ -230,6 +230,8 @@ class _BazaarTabState extends State<BazaarTab> {
           const SizedBox(width: 8),
           _entry('评论回复', _unread.reply, _replyIcon, onTap: () => _openList('reply')),
           const SizedBox(width: 8),
+          _entry('收到评论', _unread.comment, _commentPostIcon, onTap: () => _openList('comment')), // v2.9.19
+          const SizedBox(width: 8),
           _entry('被@提及', _unread.mention, _mentionIcon, onTap: () => _openList('mention')),
           const SizedBox(width: 8),
           _entry('私信', _dmUnread, _dmIcon, onTap: _openDm),
@@ -349,6 +351,11 @@ class _BazaarTabState extends State<BazaarTab> {
   /// 评论回复：对话框（线性）
   Widget get _replyIcon => _iconWrap(
         const Icon(Icons.chat_bubble_outline, size: 24, color: Color(0xFFE5EFFA)),
+      );
+
+  /// 收到评论：气泡+笔（线性，与评论回复气泡区分）
+  Widget get _commentPostIcon => _iconWrap(
+        const Icon(Icons.chat_outlined, size: 24, color: Color(0xFFE5EFFA)),
       );
 
   /// 被@提及：@ 符号（线性文字图标）

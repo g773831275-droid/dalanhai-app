@@ -738,6 +738,7 @@ class CloudUnreadCounts {
     this.likeComment = 0,
     this.reply = 0,
     this.mention = 0,
+    this.comment = 0,
   });
 
   factory CloudUnreadCounts.fromJson(Map<String, dynamic> j) => CloudUnreadCounts(
@@ -745,12 +746,14 @@ class CloudUnreadCounts {
         likeComment: (j['like_comment'] as num?)?.toInt() ?? 0,
         reply: (j['reply'] as num?)?.toInt() ?? 0,
         mention: (j['mention'] as num?)?.toInt() ?? 0,
+        comment: (j['comment'] as num?)?.toInt() ?? 0,
       );
 
   final int likePost;
   final int likeComment;
   final int reply;
   final int mention;
+  final int comment; // v2.9.19 收到评论（他人直接评论我的帖子）
 
   int get dm => 0; // 私信未读在会话列表接口聚合，入口栏单独取
 }

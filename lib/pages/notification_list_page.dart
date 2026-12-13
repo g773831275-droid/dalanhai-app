@@ -43,6 +43,8 @@ class _NotificationListPageState extends State<NotificationListPage> {
         return '评论获赞';
       case 'reply':
         return '评论回复';
+      case 'comment':
+        return '收到评论'; // v2.9.19 他人直接评论我的帖子
       default:
         return '被@提及';
     }
@@ -140,6 +142,8 @@ class _NotificationListPageState extends State<NotificationListPage> {
         return (head, action);
       case 'reply':
         return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '回复了你的评论');
+      case 'comment':
+        return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '评论了你的航海日志');
       default:
         return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '在评论中提到了你');
     }
