@@ -77,3 +77,6 @@ ios/Runner/GoogleService-Info.plist
 # Flutter/Dart 生成物补漏（⚠️ pubspec.lock 不忽略：应用项目应提交锁文件保证构建可复现）
 .flutter-plugins
 .workbuddy/
+
+# 发版物料本地目录（APK/version.json/index.html），不入 git（2026-12-04 口径，OSS 为唯一权威源）
+publish/
