@@ -258,16 +258,23 @@ class CommentSectionState extends State<CommentSection> {
   }
 
   /// 展开：从当前已加载数继续向后拉（首页预热了前 2 条 size=2；
-  /// 展开拉 size=50 大页，与已加载的去重合并；total>50 时按钮继续分页）
+  /// 展开与已加载的去重合并；total 超过单页上限时按钮继续分页）。
+  /// ⚠️ 后端 pageParams 把 size 钳制到 ≤20：此前请求 size=50 实际只回 20 条，
+  /// 而页码分母用的是请求值 50 → page 恒为 1 → 「查看余下 N 条回复」点击
+  /// 永远重拉第 1 页、去重后列表不变（回复最多只能看到 20 条的故障根因）。
+  /// 页码必须按后端实际生效的每页 20 条推算。
+  static const int _replyPageSize = 20; // 与后端 pageParams 钳制上限对齐
+
   Future<void> _expandReplies(int rootId) async {
     final t = _threadOf(rootId);
     if (t.loading) return;
     t.loading = true;
     if (mounted) setState(() {}); // 按钮位置换转圈
     try {
-      final int size = t.list.length < 50 ? 50 : 50;
-      final int page = t.expanded ? (t.list.length / size).floor() + 1 : 1;
-      final PagedComments r = await _api.fetchReplies(rootId, page: page, size: size);
+      // 预热的 2 条被第 1 页覆盖去重，不影响偏移：2→page1、20→page2、40→page3…
+      final int page = t.expanded ? (t.list.length / _replyPageSize).floor() + 1 : 1;
+      final PagedComments r =
+          await _api.fetchReplies(rootId, page: page, size: _replyPageSize);
       if (!mounted) return;
       setState(() {
         final known = t.list.map((x) => x.commentId).toSet();
