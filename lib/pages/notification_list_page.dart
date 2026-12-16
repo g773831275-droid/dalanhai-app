@@ -242,6 +242,24 @@ class _NotificationListPageState extends State<NotificationListPage> {
   Future<void> _openTarget(_Group g) async {
     if (_busy) return;
     setState(() => _busy = true);
+    // v2.0.7 跳转前校验目标评论/回复是否已被删除：
+    // 借现有 GET /api/comments/:id/replies 当存在性探针（只读、游客可读、
+    // 零后端改动）——评论/回复被删后 comments 表无行 → 404 → toast 终止跳转；
+    // 其他异常（网络失败等）静默放行走原有定位逻辑（兜底：不弹多余提示不卡死）
+    if (g.commentId != null && g.commentId! > 0) {
+      try {
+        await _api.fetchReplies(g.commentId!, page: 1, size: 1);
+      } on ApiException catch (e) {
+        if (e.code == 404) {
+          if (mounted) {
+            setState(() => _busy = false);
+            showAlertToast(context, '该评论已删除');
+          }
+          return;
+        }
+        // 非 404（网络/限流等）→ 静默放行，不拦截跳转
+      }
+    }
     final unreadIds = g.actors.where((n) => !n.read).map((n) => n.id).toList();
     await _markRead(unreadIds);
     try {
