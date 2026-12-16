@@ -221,7 +221,9 @@ class CommentSectionState extends State<CommentSection> {
     return null;
   }
 
-  /// 外部（消息中心）定位：目标可能不在首页 → 逐页 loadMore 直到找到或到底
+  /// 外部（消息中心）定位：目标可能不在首页 → 逐页 loadMore 直到找到或到底。
+  /// v2.0.7 修复：目标若是某根评论折叠分页里的子回复（预热只载前 2 条，
+  /// 逐页 loadMore 只加载一级评论够不到）→ 逐根展开拉全回复链查找。
   Future<void> scrollToComment(int commentId) async {
     // 等首屏评论加载完成（loadFirst 期间 loadMore 会被 _loading guard 拒绝）
     for (int i = 0; i < 50 && _loading; i++) {
@@ -234,11 +236,19 @@ class CommentSectionState extends State<CommentSection> {
         await Future.delayed(const Duration(milliseconds: 80));
       }
     }
-    final key = _locateContext(commentId);
+    var key = _locateContext(commentId);
+    if (key == null && mounted) {
+      // 子回复兜底：逐根展开拉全回复链后重查（已可见回复在上方循环已命中，
+      // 不会走到这里）；全部根查完仍无（已删/异常 id）→ 静默不定位，
+      // 正常停留在帖子，不卡死不报错
+      final int? rootId = await _searchRepliesAcrossThreads(commentId);
+      if (!mounted) return;
+      if (rootId != null) key = _locateContext(commentId);
+    }
     if (key == null || !mounted) return;
     setState(() => _highlightCommentId = commentId);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = key.currentContext;
+      final ctx = key!.currentContext;
       if (ctx != null) {
         Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 400), alignment: 0.1);
       }
@@ -246,6 +256,29 @@ class CommentSectionState extends State<CommentSection> {
     Future.delayed(const Duration(seconds: 2), () {
       if (mounted) setState(() => _highlightCommentId = null);
     });
+  }
+
+  /// 逐根评论展开拉全回复链查找目标子回复（v2.0.7 评论回复消息定位兜底）。
+  /// 命中返回其根评论 id；遍历完（含拉满所有回复分页）仍无 → null。
+  /// 每根循环调用 _expandReplies 按 20 条/页拉到 loadedAll；防死循环保护：
+  /// 页间已加载数无增长（total 口径异常/空页）即跳下一根。
+  Future<int?> _searchRepliesAcrossThreads(int commentId) async {
+    for (final CloudComment parent in List.of(_comments)) {
+      if (parent.replyCount <= 0) continue; // 无回复的根评论直接跳过
+      if (!mounted) return null;
+      final _ReplyThread t = _threadOf(parent.commentId);
+      if (t.list.any((x) => x.commentId == commentId)) return parent.commentId;
+      // 展开拉全：直到 loadedAll 或页间无新增（防御 total 口径异常死循环）
+      int prev = -1;
+      while (t.list.length < t.total && t.list.length != prev) {
+        prev = t.list.length;
+        await _expandReplies(parent.commentId);
+        if (t.list.any((x) => x.commentId == commentId)) return parent.commentId;
+        if (!mounted) return null;
+      }
+      if (t.list.any((x) => x.commentId == commentId)) return parent.commentId;
+    }
+    return null;
   }
 
   // ── 子评论展开/收起 ──────────────────────────────────────
