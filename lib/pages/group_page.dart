@@ -12,6 +12,7 @@ import '../services/chat_link_util.dart';
 import '../services/sticker_manifest.dart';
 import '../widgets/net_image.dart';
 import '../services/media_sign_cache.dart';
+import '../services/image_save_service.dart';
 import '../data/group_message_db.dart';
 import '../widgets/keyboard_dismiss.dart';
 import '../services/social_state.dart';
@@ -1598,7 +1599,7 @@ class _ImageMsgBody extends StatelessWidget {
     if (p.expired) return _expiredBox();
 
     return GestureDetector(
-      onTap: () => _openViewer(context, p),
+      onTap: () => _openViewer(context, p, msg),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: FutureBuilder<String?>(
@@ -1647,23 +1648,93 @@ class _ImageMsgBody extends StatelessWidget {
 
   /// 群聊轻量全屏查看器：key 基签名渲染（MediaSignCache.urlForKey），
   /// InteractiveViewer 捏合缩放；与帖子查看器（postId 基 media/sign）不同链路
-  void _openViewer(BuildContext context, GroupImagePayload p) {
+  /// v2.0.7：长按支持保存到相册（复用 ImageSaveService 水印保存链路）；
+  /// 水印溯源用发送者信息（本地乐观消息 senderName='我' → 传 null 回退「船长+uid」）
+  void _openViewer(BuildContext context, GroupImagePayload p, CloudGroupMessage msg) {
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => _ChatImageViewer(ossKey: p.key),
+      builder: (_) => _ChatImageViewer(
+        ossKey: p.key,
+        senderUid: msg.senderUid,
+        senderNickname: msg.senderName == '我' ? null : msg.senderName,
+      ),
     ));
   }
 }
 
 /// 群聊图片全屏查看器（阶段 1 最小可用版）
+/// v2.0.7：长按弹出「保存图片 / 取消」，保存复用 ImageSaveService
+/// （下载原图→发送者水印合成→gal 入库，权限由 gal 自动请求、异常全兜底），
+/// 与港口帖子图片保存同一套代码；图片未加载完成/已过期时不给保存入口
 class _ChatImageViewer extends StatefulWidget {
   final String ossKey;
-  const _ChatImageViewer({required this.ossKey});
+  final int senderUid; // 水印溯源（保存人无关，固定发送者）
+  final String? senderNickname; // 空 → 水印回退「船长+uid」
+  const _ChatImageViewer({
+    required this.ossKey,
+    required this.senderUid,
+    this.senderNickname,
+  });
   @override
   State<_ChatImageViewer> createState() => _ChatImageViewerState();
 }
 
 class _ChatImageViewerState extends State<_ChatImageViewer> {
+  bool _saving = false; // 保存防重入
+
+  // ── 长按保存图片（与帖子查看器同款交互）──────────────────
+
+  void _showSaveSheet(String url) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0B1220),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (BuildContext sheetCtx) {
+        return SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.save_alt_outlined, color: Color(0xFFEAF2FF)),
+              title: const Text('保存图片',
+                  style: TextStyle(color: Color(0xFFEAF2FF), fontSize: 16)),
+              subtitle: const Text('保存的图片带水印',
+                  style: TextStyle(color: AppColors.textHint, fontSize: 12)),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _saveImage(url);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.close, color: AppColors.textSecondary),
+              title: const Text('取消',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 16)),
+              onTap: () => Navigator.of(sheetCtx).pop(),
+            ),
+            const SizedBox(height: 8),
+          ]),
+        );
+      },
+    );
+  }
+
+  Future<void> _saveImage(String url) async {
+    if (_saving) return; // 防重复触发
+    _saving = true;
+    final String? error = await ImageSaveService.saveWithWatermark(
+      url,
+      posterUid: widget.senderUid,
+      posterNickname: widget.senderNickname,
+    );
+    _saving = false;
+    if (!mounted) return;
+    if (error == null) {
+      showSuccessToast(context, '已保存到相册');
+    } else {
+      showAlertToast(context, error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1688,13 +1759,18 @@ class _ChatImageViewerState extends State<_ChatImageViewer> {
             return InteractiveViewer(
               maxScale: 5,
               // 磁盘缓存大图（viewer 模式 1080 副本，黑底零淡入命中秒显）；
-              // 仅点开时挂载加载，不随列表预加载；404 → 过期文字
-              child: ChatNetworkImage(
-                url: url,
-                fit: BoxFit.contain,
-                viewerMode: true,
-                errorWidget: const Text('图片已过期',
-                    style: TextStyle(color: Colors.white70, fontSize: 14)),
+              // 仅点开时挂载加载，不随列表预加载；404 → 过期文字。
+              // 长按保存：签名 URL 就绪才挂手势（未加载/过期无保存入口）；
+              // 长按与捏合缩放/平移互不冲突（独立识别器，按住不动才触发）
+              child: GestureDetector(
+                onLongPress: () => _showSaveSheet(url),
+                child: ChatNetworkImage(
+                  url: url,
+                  fit: BoxFit.contain,
+                  viewerMode: true,
+                  errorWidget: const Text('图片已过期',
+                      style: TextStyle(color: Colors.white70, fontSize: 14)),
+                ),
               ),
             );
           },
