@@ -655,6 +655,14 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
               onTapOutside: unfocusOnTapOutside, // 点空白收起键盘（v2.9.13）
               style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
               onChanged: _onCommentChanged,
+              // 多行自适应（v2.0.7 航海志需求，对齐群聊输入框）：
+              // 文字到宽度边界自动折行，禁止单行横向滚动；1-4 行自增高，
+              // 超 4 行输入框内部滚动（不再无限撑开）。
+              // 回车=换行（不再触发 onSubmitted），发送统一走右侧按钮
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              minLines: 1,
+              maxLines: 4,
               decoration: InputDecoration(
                 // 预置 @昵称：置灰固定前缀（独立 Widget，内部文字不可编辑，
                 // 光标天然在用户输入区；退格整体删除见 _commentFocus.onKeyEvent）
