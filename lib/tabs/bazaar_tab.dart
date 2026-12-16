@@ -218,7 +218,9 @@ class _BazaarTabState extends State<BazaarTab> {
     return map[seedId] ?? seedId;
   }
 
-  // ── v2.9.9 消息中心横向快捷入口栏（5 个大圆角方形卡片，一行均分）──
+  // ── 消息中心横向快捷入口栏（v2.0.7：「评论回复」+「收到评论」合并为单一
+  // 「评论回复」入口（对齐主流产品消息归类）——未读数两类合并计算，列表页
+  // 聚合展示并按条目自身 type 区分来源；数据/推送/后端存储零改动。5 卡一行均分）──
   Widget _buildMsgCenter() {
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -228,9 +230,8 @@ class _BazaarTabState extends State<BazaarTab> {
           const SizedBox(width: 8),
           _entry('评论获赞', _unread.likeComment, _likeCommentIcon, onTap: () => _openList('like_comment')),
           const SizedBox(width: 8),
-          _entry('评论回复', _unread.reply, _replyIcon, onTap: () => _openList('reply')),
-          const SizedBox(width: 8),
-          _entry('收到评论', _unread.comment, _commentPostIcon, onTap: () => _openList('comment')), // v2.9.19
+          // 评论回复（合并入口）：别人回复我的评论 + 别人评论我的帖子
+          _entry('评论回复', _unread.reply + _unread.comment, _replyIcon, onTap: () => _openList('reply')),
           const SizedBox(width: 8),
           _entry('被@提及', _unread.mention, _mentionIcon, onTap: () => _openList('mention')),
           const SizedBox(width: 8),
@@ -348,14 +349,9 @@ class _BazaarTabState extends State<BazaarTab> {
         ),
       );
 
-  /// 评论回复：对话框（线性）
+  /// 评论回复：对话框（线性）——合并入口后统一图标（原「收到评论」气泡+笔图标已删）
   Widget get _replyIcon => _iconWrap(
         const Icon(Icons.chat_bubble_outline, size: 24, color: Color(0xFFE5EFFA)),
-      );
-
-  /// 收到评论：气泡+笔（线性，与评论回复气泡区分）
-  Widget get _commentPostIcon => _iconWrap(
-        const Icon(Icons.chat_outlined, size: 24, color: Color(0xFFE5EFFA)),
       );
 
   /// 被@提及：@ 符号（线性文字图标）

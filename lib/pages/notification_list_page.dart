@@ -83,10 +83,25 @@ class _NotificationListPageState extends State<NotificationListPage> {
 
   /// [silent] 已有内存/快照数据时为 true：不转圈、失败不清空不报错
   /// （阶段4：静默刷新失败不 toast、不清空，红点不受影响）
+  ///
+  /// v2.0.7 评论回复合并入口：type='reply' 时并发拉 reply + comment 两类
+  /// （后端存储/接口零改动），合并按 id DESC 排序（notifications.id 全局
+  /// 自增与时间同序）；条目来源由 CloudNotification.type 自身区分（见 _entryParts）。
+  /// 缓存仍按 'reply' 键存合并快照（uid 分键，换号不可见）。
   Future<void> _reload({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
     try {
-      final list = await _api.fetchNotifications(type: widget.type);
+      final List<CloudNotification> list;
+      if (widget.type == 'reply') {
+        final rs = await Future.wait([
+          _api.fetchNotifications(type: 'reply'),
+          _api.fetchNotifications(type: 'comment'),
+        ]);
+        list = [...rs[0], ...rs[1]]
+          ..sort((a, b) => b.id.compareTo(a.id)); // 新 → 旧
+      } else {
+        list = await _api.fetchNotifications(type: widget.type);
+      }
       if (!mounted) return;
       setState(() {
         // 阶段3退化合并：服务端全量列表 id 天然唯一（去重），id DESC 有序
@@ -141,7 +156,9 @@ class _NotificationListPageState extends State<NotificationListPage> {
             widget.type == 'like_post' ? '点赞了你的航海日志' : '点赞了你的评论';
         return (head, action);
       case 'reply':
-        return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '回复了你的评论');
+        // v2.0.7 合并入口：按条目自身 type 区分来源（回复我的评论 / 评论我的帖子）
+        return (actors.first.actorNickname ?? '船长${actors.first.actorId}',
+            actors.first.type == 'comment' ? '评论了你的航海日志' : '回复了你的评论');
       case 'comment':
         return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '评论了你的航海日志');
       default:
@@ -186,7 +203,16 @@ class _NotificationListPageState extends State<NotificationListPage> {
     if (_marking) return;
     setState(() => _marking = true);
     try {
-      await _api.markAllNotificationsRead(widget.type);
+      // v2.0.7 合并入口：评论回复聚合两类 → 全部已读同步清 reply+comment 两类
+      //（后端 read-all 按类型清零，保持存储/接口零改动）
+      if (widget.type == 'reply') {
+        await Future.wait([
+          _api.markAllNotificationsRead('reply'),
+          _api.markAllNotificationsRead('comment'),
+        ]);
+      } else {
+        await _api.markAllNotificationsRead(widget.type);
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: const Text('已全部标记为已读', style: TextStyle(color: Colors.white, fontSize: 13)),
