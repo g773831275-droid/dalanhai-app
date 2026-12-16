@@ -400,6 +400,14 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
                   _TopBar(
                     title: _tabTitles[_tabIndex],
                     subtitle: _tabSubs[_tabIndex],
+                    // 点击标题回顶（v2.0.7 航海志需求）：仅港口/船长两页接入，
+                    // 复用双击底部 Tab 同一条全局信号链路（监听端自带防御）；
+                    // 岛屿/闹市传 null → 标题不可点，行为不变
+                    onTitleTap: _tabIndex == 1
+                        ? () => kPortScrollTopSignal.value++
+                        : _tabIndex == 3
+                            ? () => kCaptainScrollTopSignal.value++
+                            : null,
                   ),
                   // Tab 内容
                   Expanded(
@@ -521,7 +529,12 @@ class _TopBar extends StatelessWidget {
   final String title;
   final String subtitle;
 
-  const _TopBar({required this.title, required this.subtitle});
+  /// 点击标题区域回顶（v2.0.7 航海志需求）：仅港口/船长两页传入
+  /// （主壳按 _tabIndex 下发全局回顶信号，监听端自带「已在顶部/无附着」静默防御）；
+  /// null（岛屿/闹市）→ 不挂手势，区域原样不可点。
+  final VoidCallback? onTitleTap;
+
+  const _TopBar({required this.title, required this.subtitle, this.onTitleTap});
 
   @override
   Widget build(BuildContext context) {
@@ -557,10 +570,15 @@ class _TopBar extends StatelessWidget {
               ),
             ),
             // 标题 + 副标题：H5 默认左对齐（详情页才居中）
+            // 点击标题区域 → 回顶（GestureDetector 只包标题列，不覆盖罗盘等
+            // 其他区域；该区域原本无任何手势，零功能覆盖）
             Positioned.fill(
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Column(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onTitleTap,
+                  child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -590,6 +608,7 @@ class _TopBar extends StatelessWidget {
                       ),
                     ),
                   ],
+                  ),
                 ),
               ),
             ),
