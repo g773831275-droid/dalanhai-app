@@ -273,7 +273,8 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   }
 
   /// 阶段6 表情选择器：顶部分组 tab（日常/航海/emoji）+ 网格平铺；
-  /// sticker tap 即发送（单气泡一张表情不混文字）；emoji tap 发单字符文字消息
+  /// sticker tap 即发送（单气泡一张表情不混文字）；
+  /// emoji tap = 光标处插入输入框（微信式连续点选+文字混排，点发送才一次性发出）
   Widget _buildStickerPanel() {
     return Container(
       height: 240,
@@ -332,7 +333,7 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
                     padding: const EdgeInsets.all(8),
                     children: kEmojiPageChars
                         .map((String ch) => GestureDetector(
-                              onTap: () => _sendEmojiChar(ch),
+                              onTap: () => _insertEmojiAtCursor(ch),
                               behavior: HitTestBehavior.opaque,
                               child: Center(
                                   child: Text(ch,
@@ -380,35 +381,30 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 阶段6 emoji 页：单字符按文字消息发送（乐观渲染）
-  Future<void> _sendEmojiChar(String ch) async {
-    final tempId = -DateTime.now().millisecondsSinceEpoch;
-    final temp = CloudGroupMessage(
-      msgId: tempId,
-      groupId: widget.groupId,
-      senderUid: _myUid,
-      senderName: '我',
-      content: ch,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    setState(() => _msgs.add(temp));
-    _scrollToBottom();
-    try {
-      final sent = await _api.sendGroupMessage(widget.groupId, ch);
-      if (!mounted) return;
-      final int idx = _msgs.indexWhere((m) => m.msgId == tempId);
-      if (idx >= 0) setState(() => _msgs[idx] = sent);
-      if (_myUid > 0) {
-        try {
-          await GroupMessageDb.instance.upsertOne(_myUid, sent);
-        } catch (_) {}
-      }
-      _markRead();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _msgs.removeWhere((m) => m.msgId == tempId));
-      showAlertToast(context, '发送失败，请检查网络后重试');
+  /// 微信式 emoji 插入：只写入「说点什么…」输入框光标处，面板保持打开、
+  /// 不发送不新增消息；只有点「发送」按钮才把完整内容作为一条文本消息发出。
+  /// - 有效选区（长按选中）→ 替换选中段；无选区 → 插到光标处/末尾
+  /// - 光标（selection offset 均为 UTF-16 code unit）移到插入内容之后
+  /// - 程序化写 value 不触发 onChanged，_canSend 需手动同步
+  void _insertEmojiAtCursor(String emoji) {
+    final String text = _inputCtrl.text;
+    final TextSelection sel = _inputCtrl.selection;
+    String next;
+    int caret;
+    if (sel.isValid && sel.baseOffset >= 0 && sel.extentOffset >= 0) {
+      final int start = sel.start <= sel.end ? sel.start : sel.end;
+      final int end = sel.start <= sel.end ? sel.end : sel.start;
+      next = text.replaceRange(start, end, emoji);
+      caret = start + emoji.length;
+    } else {
+      // 无有效选区（未聚焦/被清除）：插到末尾（微信同款兜底）
+      next = text + emoji;
+      caret = next.length;
     }
+    _inputCtrl.value =
+        TextEditingValue(text: next, selection: TextSelection.collapsed(offset: caret));
+    final bool can = next.trim().isNotEmpty;
+    if (can != _canSend) setState(() => _canSend = can);
   }
 
   /// 输入框上方引用条：昵称 + 摘要（图片用 thumbKey 小缩略图 + [图片]，不拉原图）
