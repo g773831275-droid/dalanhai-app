@@ -11,6 +11,8 @@ import '../pages/user_profile_page.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_feed.dart';
 import '../services/cloud_models.dart';
+import '../services/session_store.dart';
+import '../widgets/hit_test_area.dart';
 import '../widgets/image_viewer.dart';
 import '../widgets/user_avatar.dart';
 
@@ -926,10 +928,10 @@ class _CloudCard extends StatelessWidget {
                           Expanded(
                             child: Text(post.author.displayName, style: const TextStyle(fontSize: 12, color: AppColors.textPrimary)),
                           ),
-                          GestureDetector(
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(builder: (_) => CloudPostDetailPage(post: post, loader: loader)),
-                            ),
+                          // 流内直接点赞：视觉零变化（原 Padding/字号），仅命中区扩展
+                          HitTestArea(
+                            insets: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                            onTap: () => _likeInFeed(context, loader, post),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                               // v2.9.2：♥ 字符在安卓渲染为 emoji 自带红色 → 改 Icon 组件保证颜色可控
@@ -954,7 +956,8 @@ class _CloudCard extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 4),
-                          GestureDetector(
+                          HitTestArea(
+                            insets: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => CloudPostDetailPage(post: post, loader: loader)),
                             ),
@@ -1012,5 +1015,26 @@ class _CloudCard extends StatelessWidget {
       }
     }
     return '${chars.take(cut).join().trimRight()}…';
+  }
+
+  /// 流内直接点赞：未登录沿用评论区同款登录提示（不发请求不跳转）；
+  /// 失败回滚由 loader.toggleLike 负责，这里只展示返回的错误文案。
+  Future<void> _likeInFeed(BuildContext cardContext, CloudFeedLoader loader, CloudPost post) async {
+    if (!SessionStore.instance.hasToken) {
+      _showCardToast(cardContext, '请先登录后再点亮航标');
+      return;
+    }
+    final err = await loader.toggleLike(post.postId);
+    if (err != null && cardContext.mounted) _showCardToast(cardContext, err);
+  }
+
+  void _showCardToast(BuildContext context, String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+          content: Text(msg, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          backgroundColor: AppColors.ocean,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 800)),
+    );
   }
 }

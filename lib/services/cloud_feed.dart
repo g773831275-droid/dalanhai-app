@@ -74,6 +74,7 @@ class CloudFeedLoader extends ChangeNotifier {
   final int pageSize;
 
   List<CloudPost> posts = <CloudPost>[];
+  final Set<int> _likeBusy = <int>{}; // 流内点赞防连点（按帖隔离）
   bool loading = false; // 首屏/刷新中
   bool loadingMore = false; // 触底加载中
   bool reachedEnd = false; // 已拉完全部
@@ -166,6 +167,54 @@ class CloudFeedLoader extends ChangeNotifier {
         .whereType<String>()
         .toList();
     if (avatarKeys.isNotEmpty) unawaited(cache.prefetchKeys(avatarKeys));
+  }
+
+  /// 信息流流内直接点赞（纯前端乐观，复用既有幂等 toggle 接口）：
+  /// 乐观切换状态/计数 → 调接口 → 以服务器 liked/likeCount 对账；
+  /// 失败回滚乐观值并返回提示文案（null = 成功）；_likeBusy 按帖隔离，
+  /// 同帖在途忽略重复点击（不影响其他帖），异常路径也释放。
+  Future<String?> toggleLike(int postId) async {
+    if (_likeBusy.contains(postId)) return null;
+    final i = posts.indexWhere((p) => p.postId == postId);
+    if (i < 0) return null;
+    final p = posts[i];
+    _likeBusy.add(postId);
+    // 乐观切换（计数下限 0 兜底）
+    _replacePostAt(i, likeCount: (p.likeCount + (p.liked ? -1 : 1)).clamp(0, 1 << 31),
+        liked: !p.liked);
+    try {
+      final LikeResult r = await _api.toggleLike(postId);
+      _replacePostAt(i, likeCount: r.likeCount, liked: r.liked); // 对账
+      return null;
+    } on ApiException catch (e) {
+      _replacePostAt(i, likeCount: p.likeCount, liked: p.liked); // 回滚
+      if (e.code == 401) return '请先登录后再点亮航标';
+      return e.message;
+    } catch (_) {
+      _replacePostAt(i, likeCount: p.likeCount, liked: p.liked); // 回滚
+      return '网络异常，请稍后再试';
+    } finally {
+      _likeBusy.remove(postId);
+    }
+  }
+
+  void _replacePostAt(int i, {required int likeCount, required bool liked}) {
+    final p = posts[i];
+    posts[i] = CloudPost(
+      postId: p.postId,
+      type: p.type,
+      content: p.content,
+      author: p.author,
+      coverKey: p.coverKey,
+      coverKeys: p.coverKeys,
+      island: p.island,
+      tags: p.tags,
+      likeCount: likeCount,
+      liked: liked,
+      commentCount: p.commentCount,
+      createdAt: p.createdAt,
+    );
+    notifyListeners();
   }
 
   /// 用已完成的点赞结果同步列表（⚠️ 不再重复调接口 —— 详情页已调用过 toggle，

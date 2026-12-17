@@ -13,6 +13,7 @@ import '../theme/colors.dart';
 import '../theme/typography.dart';
 import '../widgets/at_user_picker.dart';
 import '../widgets/comment_section.dart';
+import '../widgets/hit_test_area.dart';
 import '../widgets/image_viewer.dart';
 import '../widgets/mention_text.dart';
 import '../widgets/social_dialogs.dart';
@@ -587,7 +588,9 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
                     // 操作行（v2.9.6：仅保留点赞 —— 举报/拉黑已收纳进右上角「···」菜单；
                     // 抖音式布局：主帖点赞靠右，与下方评论点赞共用右基准线）
                     Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      GestureDetector(
+                      // 纯隐形热区（48×48）：视觉/字号/间距零变化，布局树不受影响
+                      HitTestArea(
+                        insets: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
                         onTap: _toggleLike,
                         child: Row(children: [
                           Icon(

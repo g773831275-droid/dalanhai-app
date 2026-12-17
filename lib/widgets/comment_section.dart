@@ -11,6 +11,7 @@ import '../services/cloud_models.dart';
 import '../services/session_store.dart';
 import '../theme/colors.dart';
 import '../theme/typography.dart';
+import 'hit_test_area.dart';
 import 'user_avatar.dart';
 
 /// 航海日志评论区（v2.9.7 评论系统 v2，交互对齐抖音）：
@@ -691,8 +692,8 @@ class CommentSectionState extends State<CommentSection> {
   Widget _actionRow(CloudComment c) {
     return Row(children: [
       const SizedBox(width: 24),
-      GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      HitTestArea(
+        insets: const EdgeInsets.symmetric(horizontal: 3, vertical: 11),
         onTap: () => widget.onReplyTap(c),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -705,8 +706,8 @@ class CommentSectionState extends State<CommentSection> {
         ),
       ),
       const Spacer(),
-      GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      HitTestArea(
+        insets: const EdgeInsets.symmetric(horizontal: 3, vertical: 11),
         onTap: () => _toggleCommentLike(c),
         child: Padding(
           padding: const EdgeInsets.only(left: 8, right: 4, top: 2, bottom: 2),
