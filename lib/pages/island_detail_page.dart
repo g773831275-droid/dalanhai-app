@@ -685,7 +685,6 @@ class _CertNote extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         gradient: AppColors.certGradient,
@@ -698,6 +697,8 @@ class _CertNote extends StatelessWidget {
           ),
         ],
       ),
+      // 虚线锚定卡片（H5 ::before inset:6 相对 border 内侧）；内容层独立 Padding(16)
+      // → 虚线距卡片外沿 7（Border1+6）、内容距外沿 17（Border1+16）、净间距 10
       child: Stack(
         children: [
           // 虚线内边框（::before）
@@ -710,7 +711,9 @@ class _CertNote extends StatelessWidget {
             ),
           ),
           // 内容
-          Row(
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
             children: [
               const Text('🏴‍☠️', style: TextStyle(fontSize: 24)),
               const SizedBox(width: 8),
@@ -737,6 +740,7 @@ class _CertNote extends StatelessWidget {
                 ),
               ),
             ],
+          ),
           ),
         ],
       ),
