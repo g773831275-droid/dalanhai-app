@@ -104,6 +104,10 @@ class _IslandDetailPageState extends State<IslandDetailPage> {
     try {
       final r = await CloudApi.instance.cloudCheckin(_cloudKey);
       if (!mounted) return;
+      // v2.0.7 修复：证书弹窗只弹一次 —— 在镜像同步（会把征服证书写入本地）之前
+      // 取快照；服务端 POST isConquer 已拆为「本次达成」语义（2026-12-18 热修），
+      // 双保险：老版本 App（恒 true 语义）也不会在 21 天后每天重复弹证书
+      final wasCert = store.hasCert(widget.island.id);
       // v2.9.3：以后端返回为准（服务端 Asia/Shanghai 日期），禁止前端本地时间拼日期
       // 本地镜像同步（islands 卡片/船长统计/证书墙与云端对齐）
       store.syncIslandCheckins(
@@ -126,7 +130,7 @@ class _IslandDetailPageState extends State<IslandDetailPage> {
         );
       });
       _showSuccessDialog(context, r.continueDays, remain: r.remainDays);
-      if (r.isConquer) CertificateDialog.show(context, widget.island);
+      if (r.isConquer && !wasCert) CertificateDialog.show(context, widget.island);
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == 401) {
