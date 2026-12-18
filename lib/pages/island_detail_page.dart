@@ -663,7 +663,9 @@ class _CertNote extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(16),
+      // v2.0.7 修复：内容距虚线框仅 10px（16−6）导致说明文字贴线/压线，
+      // 加大内边距 → 虚线↔内容 水平 16px / 垂直 12px；虚线 inset 6 与视觉风格不变
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         gradient: AppColors.certGradient,
