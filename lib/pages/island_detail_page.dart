@@ -494,16 +494,22 @@ class _DetailTopBar extends StatelessWidget {
       ),
       child: SizedBox(
         height: 44,
-        child: Row(
+        // v2.0.7 返回热区修复：原 GestureDetector(deferToChild) 真实命中只有
+        // glyph 行盒 26.25×26（RenderPadding hitTestSelf=false，padding 全是死区，
+        // 实测 tap(45,28) 落空）→ 叠加 44×44 透明命中层（opaque），覆盖导航条全高，
+        // 达标 iOS 44×44 / Material 48dp；箭头视觉、Row 占位、标题布局零变动
+        child: Stack(
           children: [
-            // 返回按钮
-            GestureDetector(
-              onTap: () => Navigator.of(context).pop(),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Text('‹', style: TextStyle(fontSize: 26, color: AppColors.gold, height: 1)),
-              ),
-            ),
+            Row(
+              children: [
+                // 返回按钮（视觉保持原样；命中由下方覆盖层接管）
+                GestureDetector(
+                  onTap: () => Navigator.of(context).pop(),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Text('‹', style: TextStyle(fontSize: 26, color: AppColors.gold, height: 1)),
+                  ),
+                ),
             Expanded(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -532,6 +538,22 @@ class _DetailTopBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 42), // 平衡返回按钮
+              ],
+            ),
+            // 44×44 透明命中层：距屏左 8px（Container padding）起，覆盖导航条全高。
+            // opaque = 整盒可点（含 glyph 四周空白）；后置子节点命中测试优先，覆盖原按钮。
+            Positioned(
+              left: 0,
+              top: 0,
+              width: 44,
+              height: 44,
+              child: GestureDetector(
+                key: const Key('backHitArea'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(context).pop(),
+                child: const SizedBox.expand(),
+              ),
+            ),
           ],
         ),
       ),
