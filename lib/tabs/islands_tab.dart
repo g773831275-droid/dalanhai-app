@@ -7,17 +7,23 @@ import '../pages/island_detail_page.dart';
 import '../pages/community_isle_page.dart';
 import '../widgets/app_banner.dart';
 
-/// 岛屿 Tab — v2 海图版（2026-12-20）
+/// 岛屿 Tab — v2 海图版（2026-12-20 定稿改造）
 ///
-/// 顶部 Banner（后端动态配置，开服公告入口保留）+ 二维古航海图：
-/// - 近海：自律四岛（插画 + 连续天数徽章 + 打卡状态），点击进既有 IslandDetailPage
-/// - 中远海：兴趣/学习/形象三个群岛聚合节点，点击弹面板展开子岛
-/// - 顶部：情感避坑灯塔（独立大型岛），点击直达灯塔页
-/// - 右上：未建设岛屿远景占位（不可点）
-/// - 地图上的「今日已/未打卡」仅显示状态，点击一律进岛内页（产品口径）
-/// - 缩放 1.0~1.6 双指轻微缩放 + 横向浏览；自律四岛为写死锚点
-/// - 注意：海图页无下拉刷新（InteractiveViewer 手势冲突），
-///   Banner 仍保留 10 分钟 TTL 缓存 + 重进 Tab 自动刷新链路
+/// 结构（自上而下，Column 固定分区）：
+/// - Banner（后端动态配置，开服公告入口）
+/// - 「你的岛屿 · YOUR ISLANDS」段落标题
+/// - 海图区 Expanded：
+///     · 底图 = 代码绘制静态层（深海渐变+经纬网+罗盘+暗角，不参与缩放平移）
+///     · 节点层 = 固定设计画布 393x432（岛屿页新版定稿坐标，FittedBox scaleDown
+///       适配——大屏 1:1、小屏等比缩小，布局所见即所得）
+///     · 节点：灯塔/未建设(右上·置灰)/三群岛聚合(弹面板)/自律四岛(进详情页)
+///     · 虚线航线弱化 gold@0.22
+/// - 「＋ 开辟新航线（申请岛主）」固定槽位（Column 末位，任何节点不可能遮挡）
+/// - 底部导航（app shell）
+///
+/// 手势：节点层无手势容器（2026-12-20 实现修复）——不允许拖动/缩放，画布完整可见；
+/// 岛屿/群岛仅点按（进详情/弹面板），页面无自由滚动。
+/// 无下拉刷新（手势冲突），Banner 保留 TTL 缓存 + 重进 Tab 刷新链路。
 class IslandsTab extends StatefulWidget {
   const IslandsTab({super.key});
 
@@ -34,21 +40,44 @@ class _IslandsTabState extends State<IslandsTab> {
 
     return Column(
       children: [
-        // 开服公告 / Banner（后端动态配置）——高频信息不藏
         AppBanner(
           key: _bannerKey,
           totalConquered: store.totalCheckins,
           maxStreak: store.maxStreak,
         ),
-        // 段落标题（定稿布局保留）
         const _SectionTitle('你的岛屿 · Your Islands'),
         Expanded(child: _ChartArea(store: store)),
+        // 开辟新航线（申请岛主）——Column 固定槽位，与海图区结构隔离，永不被遮挡
+        // shell 为 extendBody:true，内容延伸到底栏（72+22+inset）后方 → 底部让位 96
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
+          child: _CreateButton(onTap: () => _showCreateToast(context)),
+        ),
       ],
+    );
+  }
+
+  void _showCreateToast(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.cardSolid,
+        title: const Text('开辟新航线',
+            style: TextStyle(color: AppColors.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
+        content: const Text('自定义岛屿功能即将上线，关注后续版本',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('好的', style: TextStyle(color: AppColors.gold)),
+          ),
+        ],
+      ),
     );
   }
 }
 
-// ── 段落标题 — 前后渐变线 + Cinzel 金色文字（沿用旧版语言） ──
+// ── 段落标题 — 前后渐变线 + Cinzel 金色文字 ──────────────
 
 class _SectionTitle extends StatelessWidget {
   final String text;
@@ -99,73 +128,58 @@ class _ChartArea extends StatelessWidget {
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        // 海图（轻微缩放 + 横向浏览；scale=1 时吸边不迷路）
-        InteractiveViewer(
-          minScale: 1.0,
-          maxScale: 1.6,
-          panEnabled: true,
-          scaleEnabled: true,
-          boundaryMargin: const EdgeInsets.all(28),
-          child: SizedBox(
-            width: double.infinity,
-            height: double.infinity,
-            child: Stack(
-              children: [
-                // 古海图底图
-                Positioned.fill(
-                  child: Image.asset(
-                    'assets/islands/chart_base.webp',
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                // 虚线航线
-                Positioned.fill(
-                  child: CustomPaint(painter: _RoutePainter()),
-                ),
-                // 未建设岛屿（远景占位，不可点）
-                const Align(
-                  alignment: kGhostPos,
-                  child: _GhostNode(),
-                ),
-                // 情感避坑灯塔（独立大型岛 → 直达灯塔页）
-                Align(
-                  alignment: kLighthousePos,
-                  child: _LighthouseNode(
-                    onTap: () => _pushLighthouse(context),
-                  ),
-                ),
-                // 三个群岛聚合节点 → 弹面板
-                for (final g in kIsleGroups)
-                  Align(
-                    alignment: g.pos,
-                    child: _ClusterNode(
-                      group: g,
-                      onTap: () => _showGroupSheet(context, g),
-                    ),
-                  ),
-                // 自律四岛 → 既有岛屿详情页
-                for (final island in Island.all)
-                  if (kSelfIslePos[island.id] != null)
-                    Align(
-                      alignment: kSelfIslePos[island.id]!,
-                      child: _SelfIsleNode(
-                        store: store,
-                        island: island,
-                        onTap: () => _pushIslandDetail(context, island),
+        // 代码绘制底图（静态层：深海渐变+经纬网+罗盘+暗角，不跟手）
+        const Positioned.fill(child: CustomPaint(painter: _ChartBasePainter())),
+        // 节点层：固定设计画布，等比适配
+        // 无手势容器（实现 Bug 修复 2026-12-20）：画布完整可见无需拖动/缩放，
+        // 移除 InteractiveViewer 根除「整组岛屿可拖动且 offset 残留」
+        Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: kChartDesignSize.width,
+              height: kChartDesignSize.height,
+              child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // 虚线航线（弱化装饰）
+                    Positioned.fill(child: CustomPaint(painter: _RoutePainter())),
+                    // 未建设岛屿（远景占位，不可点）
+                    _placedRect(kGhostLayout, 100, const _GhostNode()),
+                    // 情感避坑灯塔 → 灯塔页
+                    _placedRect(kLighthouseLayout, 110, _LighthouseNode(
+                      onTap: () => _pushLighthouse(context),
+                    )),
+                    // 三群岛聚合 → 弹面板
+                    for (final g in kIsleGroups)
+                      _placedRect(
+                        kClusterLayout[g.id]!,
+                        112,
+                        _ClusterNode(group: g, onTap: () => _showGroupSheet(context, g)),
                       ),
-                    ),
-              ],
+                    // 自律四岛 → 既有详情页
+                    for (final island in Island.all)
+                      _placedRect(
+                        kSelfIsleLayout[island.id]!,
+                        island.id == 'jieyan' ? 140 : 124, // 戒烟岛列加宽：岛训单行
+                        _SelfIsleNode(store: store, island: island, onTap: () => _pushIslandDetail(context, island)),
+                      ),
+                  ],
+                ),
             ),
           ),
         ),
-        // 开辟新航线（申请岛主）——参考定稿：大按钮、醒目
-        Positioned(
-          left: 20,
-          right: 20,
-          bottom: 10,
-          child: _CreateButton(onTap: () => _showCreateToast(context)),
-        ),
       ],
+    );
+  }
+
+  // SVG v2 布局落位：dx = 节点中心 x，dy = 插画顶 y
+  Positioned _placedRect(Offset layout, double nodeW, Widget child) {
+    return Positioned(
+      left: layout.dx - nodeW / 2,
+      top: layout.dy,
+      width: nodeW,
+      child: child,
     );
   }
 
@@ -189,53 +203,123 @@ class _ChartArea extends StatelessWidget {
       builder: (_) => _GroupSheet(group: group),
     );
   }
-
-  void _showCreateToast(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.cardSolid,
-        title: const Text('开辟新航线',
-            style: TextStyle(color: AppColors.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
-        content: const Text('自定义岛屿功能即将上线，关注后续版本',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('好的', style: TextStyle(color: AppColors.gold)),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
-// ── 虚线航线（装饰层） ──────────────────────────────────
+// ── 代码绘制底图（静态：深海渐变 + 经纬网 + 罗盘 + 暗角） ─
+
+class _ChartBasePainter extends CustomPainter {
+  const _ChartBasePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+
+    // 深蓝黑近平底（弱渐变：仅极轻微的深度变化，不做明显渐变）
+    canvas.drawRect(rect, Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: const [
+          Color(0xFF061A2E), // 定稿主深海蓝
+          Color(0xFF051426),
+          AppColors.abyss, // #04101F
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(rect));
+
+    // 极弱中央柔光（ocean 同源，低到几乎不可察觉，只为打破纯平）
+    canvas.drawRect(rect, Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0, -0.2),
+        radius: 0.75,
+        colors: [AppColors.ocean.withValues(alpha: 0.10), Colors.transparent],
+      ).createShader(rect));
+
+    // 局部暗金低对比光斑（灯塔下方 + 近海自律区，各一小片，对比极低）
+    canvas.drawRect(rect, Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0, -0.42),
+        radius: 0.42,
+        colors: [AppColors.gold.withValues(alpha: 0.05), Colors.transparent],
+      ).createShader(rect));
+    canvas.drawRect(rect, Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0, 0.55),
+        radius: 0.5,
+        colors: [AppColors.gold.withValues(alpha: 0.035), Colors.transparent],
+      ).createShader(rect));
+
+    // 经纬网（sky 同源，克制的淡蓝）
+    final grid = Paint()
+      ..color = AppColors.sky.withValues(alpha: 0.045)
+      ..strokeWidth = 1;
+    const step = 52.0;
+    for (double x = step; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+    }
+    for (double y = step; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+
+    // 边缘暗角（轻，聚焦中央）
+    canvas.drawRect(rect, Paint()
+      ..shader = RadialGradient(
+        radius: 1.15,
+        colors: [Colors.transparent, Colors.black.withValues(alpha: 0.26)],
+        stops: const [0.62, 1.0],
+      ).createShader(rect));
+
+    // 罗盘（左下装饰，暗金）
+    _compass(canvas, Offset(46, size.height - 54), 24);
+  }
+
+  void _compass(Canvas canvas, Offset c, double r) {
+    final ring = Paint()
+      ..color = AppColors.gold.withValues(alpha: 0.20)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawCircle(c, r, ring);
+    canvas.drawCircle(c, r * 0.62, ring..strokeWidth = 0.8);
+    final star = Path()
+      ..moveTo(c.dx, c.dy - r)
+      ..lineTo(c.dx + r * 0.18, c.dy - r * 0.18)
+      ..lineTo(c.dx + r, c.dy)
+      ..lineTo(c.dx + r * 0.18, c.dy + r * 0.18)
+      ..lineTo(c.dx, c.dy + r)
+      ..lineTo(c.dx - r * 0.18, c.dy + r * 0.18)
+      ..lineTo(c.dx - r, c.dy)
+      ..lineTo(c.dx - r * 0.18, c.dy - r * 0.18)
+      ..close();
+    canvas.drawPath(star, Paint()..color = AppColors.gold.withValues(alpha: 0.22));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ── 虚线航线（设计画布坐标系，弱化装饰） ─────────────────
 
 class _RoutePainter extends CustomPainter {
-  // Alignment 空间的航线连线（克制装饰，不承载信息）
-  static const List<List<Alignment>> _segments = [
-    [Alignment(0.0, -0.42), Alignment(-0.45, -0.08)],   // 灯塔 → 兴趣
-    [Alignment(0.0, -0.42), Alignment(0.48, -0.08)],    // 灯塔 → 形象
-    [Alignment(-0.45, -0.10), Alignment(-0.10, 0.0)],   // 兴趣 → 学习
-    [Alignment(0.10, 0.0), Alignment(0.48, -0.10)],     // 学习 → 形象
-    [Alignment(-0.50, -0.06), Alignment(-0.58, 0.31)],  // 兴趣 → 清心
-    [Alignment(-0.56, 0.44), Alignment(-0.38, 0.58)],   // 清心 → 戒烟
-    [Alignment(-0.22, 0.62), Alignment(0.10, 0.58)],    // 戒烟 → 健身
-    [Alignment(0.26, 0.58), Alignment(0.60, 0.58)],     // 健身 → 早睡
+  static const List<List<Offset>> _segments = [
+    [Offset(196.5, 65.5), Offset(67.1, 187.7)],  // 灯塔 → 兴趣
+    [Offset(196.5, 65.5), Offset(325.9, 187.7)], // 灯塔 → 形象
+    [Offset(67.1, 187.7), Offset(196.5, 225.7)], // 兴趣 → 学习
+    [Offset(196.5, 225.7), Offset(325.9, 187.7)], // 学习 → 形象
+    [Offset(67.1, 187.7), Offset(52.0, 292.3)],  // 兴趣 → 清心
+    [Offset(52.0, 292.3), Offset(148.2, 328.6)], // 清心 → 戒烟
+    [Offset(148.2, 328.6), Offset(244.4, 292.3)], // 戒烟 → 健身
+    [Offset(244.4, 292.3), Offset(340.6, 325.4)], // 健身 → 早睡
   ];
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = AppColors.gold.withValues(alpha: 0.35)
-      ..strokeWidth = 1.2
+      ..color = const Color(0xFF9FB0C8).withValues(alpha: 0.20)
+      ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
 
     for (final seg in _segments) {
-      final a = Offset((seg[0].x + 1) / 2 * size.width, (seg[0].y + 1) / 2 * size.height);
-      final b = Offset((seg[1].x + 1) / 2 * size.width, (seg[1].y + 1) / 2 * size.height);
-      _drawDashed(canvas, a, b, paint);
+      _drawDashed(canvas, seg[0], seg[1], paint);
     }
   }
 
@@ -245,7 +329,7 @@ class _RoutePainter extends CustomPainter {
     if (len < 12) return;
     final unit = dir / len;
     const dashLen = 5.0;
-    const gapLen = 5.0;
+    const gapLen = 8.0;
     double t = 0;
     while (t < len) {
       final end = (t + dashLen).clamp(0.0, len);
@@ -258,7 +342,7 @@ class _RoutePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-// ── 自律四岛节点 ────────────────────────────────────────
+// ── 自律四岛节点（插画 + 角标 + 岛名/岛训/状态/胶囊，图二定稿口径） ──
 
 class _SelfIsleNode extends StatelessWidget {
   final dynamic store;
@@ -276,70 +360,67 @@ class _SelfIsleNode extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // 插画 + 连续天数徽章
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Image.asset(kSelfIsleAsset[island.id]!, width: 82),
-                Positioned(
-                  right: -8,
-                  top: -2,
-                  child: _StreakBadge(streak: streak),
-                ),
-              ],
-            ),
-            const SizedBox(height: 3),
-            // 岛名 + 英文
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(island.name,
-                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFFF4FAFF), letterSpacing: 0.5)),
-                const SizedBox(width: 4),
-                Text(island.en,
-                    style: const TextStyle(fontFamily: 'Cinzel', fontSize: 8, color: AppColors.copper, letterSpacing: 1.5)),
-              ],
-            ),
-            const SizedBox(height: 1),
-            // 岛训
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 110),
-              child: Text(
-                '"${island.slogan}"',
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 9.5, color: AppColors.textSecondary.withValues(alpha: 0.8)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 插画 + 连续天数徽章
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Image.asset(kSelfIsleAsset[island.id]!, width: kSelfIsleWidth[island.id]!),
+              Positioned(
+                right: -10,
+                top: -4,
+                child: _StreakBadge(streak: streak),
               ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          // 岛名 + 英文
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(island.name,
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFF2EFE5), letterSpacing: 0.5)),
+              const SizedBox(width: 4),
+              Text(island.en,
+                  style: const TextStyle(fontFamily: 'Cinzel', fontSize: 8, color: AppColors.copper, letterSpacing: 1.5)),
+            ],
+          ),
+          const SizedBox(height: 1),
+          // 岛训
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 132),
+            child: Text(
+              '"${island.slogan}"',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 8, color: Color(0xFF9FB0C8)),
             ),
-            const SizedBox(height: 1),
-            // 状态行（合并显示，参考定稿：今日已打卡 · 累计 27 天）
-            Text(
-              done ? '今日已打卡 · 累计 $total 天' : '今日未打卡 · 累计 $total 天',
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: done ? FontWeight.w700 : FontWeight.w500,
-                color: done ? AppColors.goldLight : AppColors.textSecondary,
-              ),
+          ),
+          const SizedBox(height: 1),
+          // 状态行（合并：今日已打卡 · 累计 27 天）
+          Text(
+            done ? '今日已打卡 · 累计 $total 天' : '今日未打卡 · 累计 $total 天',
+            style: TextStyle(
+              fontSize: 8,
+              fontWeight: done ? FontWeight.w700 : FontWeight.w500,
+              color: done ? const Color(0xFFF2D488) : const Color(0xFF9FB0C8),
             ),
-            const SizedBox(height: 5),
-            // 打卡入口胶囊（点击进岛内页）
-            _StatusChip(done: done),
-          ],
-        ),
+          ),
+          const SizedBox(height: 4),
+          // 打卡入口胶囊（点击进岛内页）
+          _StatusChip(done: done),
+        ],
       ),
     );
   }
 }
 
-/// 连续天数金色圆徽（23d 风格）
+/// 连续天数金色圆徽（22d / 3d / 0d）
 class _StreakBadge extends StatelessWidget {
   final int streak;
   const _StreakBadge({required this.streak});
@@ -347,20 +428,20 @@ class _StreakBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 30,
-      height: 30,
+      width: 24,
+      height: 24,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: AppColors.abyss.withValues(alpha: 0.88),
-        border: Border.all(color: AppColors.gold, width: 1.4),
+        border: Border.all(color: AppColors.gold, width: 1.3),
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 8)],
       ),
       alignment: Alignment.center,
       child: Text.rich(
         TextSpan(
           children: [
-            TextSpan(text: '$streak', style: const TextStyle(fontFamily: 'Cinzel', fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.gold)),
-            const TextSpan(text: 'd', style: TextStyle(fontFamily: 'Cinzel', fontSize: 7, color: AppColors.gold)),
+            TextSpan(text: '$streak', style: const TextStyle(fontFamily: 'Cinzel', fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.gold)),
+            const TextSpan(text: 'd', style: TextStyle(fontFamily: 'Cinzel', fontSize: 6.5, color: AppColors.gold)),
           ],
         ),
       ),
@@ -368,7 +449,7 @@ class _StreakBadge extends StatelessWidget {
   }
 }
 
-/// 今日打卡状态胶囊（参考定稿：金色描边小胶囊，点击进岛内页）
+/// 今日打卡状态胶囊（金色描边小胶囊，仅显示用，点击进岛内页）
 class _StatusChip extends StatelessWidget {
   final bool done;
   const _StatusChip({required this.done});
@@ -376,7 +457,7 @@ class _StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
@@ -398,11 +479,11 @@ class _StatusChip extends StatelessWidget {
           ),
           const SizedBox(width: 5),
           Text(
-            done ? '今日打卡' : '今日打卡',
+            '今日打卡',
             style: TextStyle(
-              fontSize: 9.5,
+              fontSize: 8.5,
               fontWeight: FontWeight.w700,
-              color: done ? AppColors.goldLight : AppColors.textSecondary,
+              color: done ? const Color(0xFFF2D488) : const Color(0xFF9FB0C8),
             ),
           ),
         ],
@@ -424,17 +505,14 @@ class _ClusterNode extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Image.asset(group.asset, width: 78),
-            const SizedBox(height: 3),
-            Text(group.name,
-                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFF4FAFF), letterSpacing: 1)),
-          ],
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset(group.asset, width: kClusterWidth[group.id]!),
+          const SizedBox(height: 3),
+          Text(group.name,
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFFF2EFE5), letterSpacing: 1)),
+        ],
       ),
     );
   }
@@ -451,19 +529,14 @@ class _LighthouseNode extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Image.asset('assets/islands/lighthouse.webp', width: 74),
-            const SizedBox(height: 3),
-            const Text('情感避坑灯塔',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFF4FAFF), letterSpacing: 1)),
-            const Text('独立航区 · 清醒成长',
-                style: TextStyle(fontSize: 8.5, color: AppColors.textHint)),
-          ],
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset('assets/islands/lighthouse.webp', width: 89.3),
+          const SizedBox(height: 3),
+          const Text('情感避坑灯塔',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFFF2EFE5), letterSpacing: 1)),
+        ],
       ),
     );
   }
@@ -477,18 +550,15 @@ class _GhostNode extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Opacity(
-      opacity: 0.55,
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Image.asset('assets/islands/ghost_island.webp', width: 48),
-            const SizedBox(height: 3),
-            const Text('未建设岛屿',
-                style: TextStyle(fontSize: 9.5, color: AppColors.textHint)),
-          ],
-        ),
+      opacity: 0.45,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset('assets/islands/ghost_island.webp', width: 67.4),
+          const SizedBox(height: 3),
+          const Text('未建设岛屿',
+              style: TextStyle(fontSize: 9, color: AppColors.textHint)),
+        ],
       ),
     );
   }
@@ -518,14 +588,12 @@ class _GroupSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 拖拽指示条
           Container(
             width: 36,
             height: 4,
             margin: const EdgeInsets.only(top: 10),
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: Colors.white.withValues(alpha: 0.2)),
           ),
-          // 头部
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             child: Row(
@@ -557,7 +625,6 @@ class _GroupSheet extends StatelessWidget {
             ),
           ),
           Divider(height: 1, color: AppColors.gold.withValues(alpha: 0.18)),
-          // 子岛列表
           Flexible(
             child: ListView.separated(
               shrinkWrap: true,
@@ -604,7 +671,6 @@ class _SubIsleRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-            // emoji 圆标
             Container(
               width: 42,
               height: 42,
