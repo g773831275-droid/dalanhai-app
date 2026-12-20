@@ -152,24 +152,24 @@ const Size kChartDesignSize = Size(393, 441);
 
 /// 节点布局：dx = 节点中心 x，dy = 插画顶 y（画布坐标，SVG v2 实测换算）
 /// 情感避坑灯塔
-const Offset kLighthouseLayout = Offset(196.5, 19.6);
+const Offset kLighthouseLayout = Offset(196.5, 27.6);  // +8dp：抵消按钮槽增高的画布居中偏移，屏幕位置保持不动
 
 /// 未建设岛屿（右上，置灰不可点）
-const Offset kGhostLayout = Offset(332.4, 28.7);
+const Offset kGhostLayout = Offset(332.4, 36.7);  // +8dp 同上补偿
 
 /// 群岛聚合 {群 id: 布局坐标}
 const Map<String, Offset> kClusterLayout = {
-  'interest': Offset(67.1, 152.3),
-  'learning': Offset(196.5, 189.1),
-  'image': Offset(325.9, 152.3),
+  'interest': Offset(67.1, 126.3),  // 纵向上移 26dp（2026-12-21）
+  'learning': Offset(196.5, 163.1),
+  'image': Offset(325.9, 126.3),
 };
 
 /// 自律四岛（写死锚点，永不个性化漂移——老用户找岛效率红线）
 const Map<String, Offset> kSelfIsleLayout = {
-  'qingxin': Offset(52.0, 259.5),
-  'jieyan': Offset(148.2, 295.5),
-  'jianshen': Offset(244.4, 259.5),
-  'zaoshui': Offset(340.6, 292.3),
+  'qingxin': Offset(52.0, 239.5),   // 纵向上移 20dp（2026-12-21）
+  'jieyan': Offset(148.2, 275.5),
+  'jianshen': Offset(244.4, 239.5),
+  'zaoshui': Offset(340.6, 272.3),
 };
 
 /// 插画显示宽（按 SVG v2 等比高度换算，各岛宽随素材比例略不同）

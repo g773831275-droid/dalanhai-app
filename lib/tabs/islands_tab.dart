@@ -50,9 +50,9 @@ class _IslandsTabState extends State<IslandsTab> {
         const _SectionTitle('你的岛屿 · Your Islands'),
         Expanded(child: _ChartArea(store: store)),
         // 开辟新航线（申请岛主）——Column 固定槽位，与海图区结构隔离，永不被遮挡
-        // shell 为 extendBody:true，内容延伸到底栏（72+22+inset）后方 → 底部让位 96
+        // shell 为 extendBody:true → 底部让位 96+16=112（2026-12-21 申请入口同步上移 16dp）
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 112),
           child: _CreateButton(onTap: () => _showCreateToast(context)),
         ),
       ],
@@ -354,14 +354,14 @@ class _ChartBasePainter extends CustomPainter {
 class _RoutePainter extends CustomPainter {
   // 低透明度金色二次贝塞尔虚线（图 2 方向）：[起, 控, 终]（设计画布坐标）
   static const List<List<Offset>> _curves = [
-    [Offset(196.5, 65.5), Offset(116.7, 110.6), Offset(67.1, 187.7)],   // 灯塔 → 兴趣
-    [Offset(196.5, 65.5), Offset(276.3, 110.6), Offset(325.9, 187.7)],  // 灯塔 → 形象
-    [Offset(67.1, 187.7), Offset(131.8, 192.0), Offset(196.5, 225.7)],  // 兴趣 → 学习
-    [Offset(196.5, 225.7), Offset(261.2, 192.0), Offset(325.9, 187.7)], // 学习 → 形象
-    [Offset(67.1, 187.7), Offset(44.0, 240.0), Offset(52.0, 292.3)],    // 兴趣 → 清心
-    [Offset(52.0, 292.3), Offset(100.1, 325.0), Offset(148.2, 328.6)],  // 清心 → 戒烟
-    [Offset(148.2, 328.6), Offset(196.3, 326.0), Offset(244.4, 292.3)], // 戒烟 → 健身
-    [Offset(244.4, 292.3), Offset(292.5, 322.0), Offset(340.6, 325.4)], // 健身 → 早睡
+    [Offset(196.5, 73.5), Offset(116.7, 105.6), Offset(67.1, 161.7)],   // 灯塔 → 兴趣
+    [Offset(196.5, 73.5), Offset(276.3, 105.6), Offset(325.9, 161.7)],  // 灯塔 → 形象
+    [Offset(67.1, 161.7), Offset(131.8, 165.9), Offset(196.5, 199.5)],  // 兴趣 → 学习
+    [Offset(196.5, 199.5), Offset(261.2, 165.9), Offset(325.9, 161.7)], // 学习 → 形象
+    [Offset(67.1, 161.7), Offset(44.0, 217.0), Offset(52.0, 272.3)],    // 兴趣 → 清心
+    [Offset(52.0, 272.3), Offset(100.1, 304.8), Offset(148.2, 308.3)],  // 清心 → 戒烟
+    [Offset(148.2, 308.3), Offset(196.3, 305.8), Offset(244.4, 272.3)], // 戒烟 → 健身
+    [Offset(244.4, 272.3), Offset(292.5, 301.8), Offset(340.6, 305.1)], // 健身 → 早睡
   ];
 
   @override
