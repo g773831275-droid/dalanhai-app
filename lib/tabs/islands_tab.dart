@@ -216,34 +216,41 @@ class _ChartBasePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
 
-    // 1 基底近平渐变（不变：#061A2E → #051426 → abyss）
+    // 1 基底：H5 body 同源渐变（abyss → bgMid → abyss），顶部与 shell 背景同色消除接缝
     canvas.drawRect(rect, Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: const [
-          Color(0xFF061A2E),
-          Color(0xFF051426),
+          AppColors.abyss, // #04101F（= shell 背景，接缝同色）
+          AppColors.bgMid, // #061A34（H5 body 中段）
           AppColors.abyss,
         ],
-        stops: const [0.0, 0.55, 1.0],
+        stops: const [0.0, 0.5, 1.0],
       ).createShader(rect));
 
-    // 2 极弱中央柔光（不变）
+    // 2 H5 双径向柔光（bgGlow1/bgGlow2 同源，弱化）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
-        center: const Alignment(0, -0.2),
-        radius: 0.75,
-        colors: [AppColors.ocean.withValues(alpha: 0.10), Colors.transparent],
+        center: const Alignment(0, -0.15),
+        radius: 0.8,
+        colors: [AppColors.bgGlow1.withValues(alpha: 0.10), Colors.transparent],
+      ).createShader(rect));
+    canvas.drawRect(rect, Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0, 0.75),
+        radius: 0.7,
+        colors: [AppColors.bgGlow2.withValues(alpha: 0.12), Colors.transparent],
       ).createShader(rect));
 
-    // 3 局部暗金光斑 ×2（不变）
+    // 3 极弱暖金过渡（copper 低对比，衔接公告栏暖金氛围；非棕黄非高饱和）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
-        center: const Alignment(0, -0.42),
-        radius: 0.42,
-        colors: [AppColors.gold.withValues(alpha: 0.05), Colors.transparent],
+        center: const Alignment(0, -0.30),
+        radius: 0.55,
+        colors: [AppColors.copper.withValues(alpha: 0.05), Colors.transparent],
       ).createShader(rect));
+    // 局部暗金光斑（自律近海区，保留）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
         center: const Alignment(0, 0.55),
@@ -251,8 +258,8 @@ class _ChartBasePainter extends CustomPainter {
         colors: [AppColors.gold.withValues(alpha: 0.035), Colors.transparent],
       ).createShader(rect));
 
-    // 4 大陆剪影 ×2（右上/左下低对比浅蓝地块，暗金海岸描边）
-    final landFill = Paint()..color = const Color(0xFF0E2A4A).withValues(alpha: 0.26);
+    // 4 大陆剪影 ×2（暖化海军蓝地块，暗金海岸描边）
+    final landFill = Paint()..color = const Color(0xFF12283E).withValues(alpha: 0.28);
     final landEdge = Paint()
       ..color = const Color(0xFF8B794A).withValues(alpha: 0.12)
       ..style = PaintingStyle.stroke
@@ -273,9 +280,9 @@ class _ChartBasePainter extends CustomPainter {
     canvas.drawPath(landBL, landFill);
     canvas.drawPath(landBL, landEdge);
 
-    // 5 经纬网（不变）+ 古海图同心大圆环两道（gold 极低对比）
+    // 5 经纬网（改暖金极低对比，向图2 靠拢）+ 古海图同心大圆环两道
     final grid = Paint()
-      ..color = AppColors.sky.withValues(alpha: 0.045)
+      ..color = AppColors.gold.withValues(alpha: 0.032)
       ..strokeWidth = 1;
     const step = 52.0;
     for (double x = step; x < size.width; x += step) {
@@ -296,8 +303,8 @@ class _ChartBasePainter extends CustomPainter {
     final topShade = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
-        end: Alignment(0, 0.12),
-        colors: [Colors.black.withValues(alpha: 0.22), Colors.transparent],
+        end: Alignment(0, 0.10),
+        colors: [Colors.black.withValues(alpha: 0.12), Colors.transparent],
       ).createShader(rect);
     canvas.drawRect(rect, topShade);
     final bottomShade = Paint()
