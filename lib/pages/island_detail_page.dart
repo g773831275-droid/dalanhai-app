@@ -59,6 +59,8 @@ class _IslandDetailPageState extends State<IslandDetailPage> {
         continueDays: d.continueDays,
         maxStreakDays: d.maxStreakDays,
         totalDays: d.totalDays, // v2.9.6：全历史累计口径（与船长页统计同源）
+        todayChecked: d.todayChecked,
+        serverToday: d.today,
       );
     } on ApiException catch (e) {
       if (e.code == 401) await _handle401();
@@ -117,6 +119,8 @@ class _IslandDetailPageState extends State<IslandDetailPage> {
         continueDays: r.continueDays,
         maxStreakDays: r.maxStreakDays,
         totalDays: r.totalDays, // v2.9.6：全历史累计口径（与船长页统计同源）
+        todayChecked: true, // 打卡成功 → 今日必已打卡（POST 语义，无需服务端字段）
+        serverToday: r.today,
       );
       setState(() {
         _cloud = IslandCheckinData(

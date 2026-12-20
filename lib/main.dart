@@ -16,7 +16,10 @@ import 'services/session_store.dart';
 /// 打卡真源按 uid 绑定；本地存档 dalanhai_v2 设备级单份，冷启动恢复登录态时
 /// 必须重置镜像，否则新账号会读到上一账号的打卡统计。单岛失败静默跳过。
 Future<void> refreshCheckinMirror(DataStore store) async {
+  // v2.0.8 今日状态修复：回填期间状态未知（芯片显示获取中），全部失败标 fail
+  store.setCheckinMirrorLoading(true);
   store.resetCheckinMirror();
+  var ok = 0;
   for (final entry in kCloudIslandKeys.entries) {
     try {
       final d = await CloudApi.instance.fetchIslandCheckin(entry.value);
@@ -27,11 +30,15 @@ Future<void> refreshCheckinMirror(DataStore store) async {
         continueDays: d.continueDays,
         maxStreakDays: d.maxStreakDays,
         totalDays: d.totalDays,
+        todayChecked: d.todayChecked, // 服务端今日状态真源（Asia/Shanghai）
+        serverToday: d.today,
       );
+      ok++;
     } catch (_) {
-      // 静默：单岛失败不影响其它岛，进详情页时会重新回填
+      // 单岛失败不影响其它岛；全部失败时 chip 走「同步失败」而非未打卡
     }
   }
+  store.setCheckinMirrorLoading(false, ok: ok > 0);
 }
 
 void main() async {

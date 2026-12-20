@@ -176,6 +176,8 @@ class _AuthPageState extends State<AuthPage> {
           continueDays: d.continueDays,
           maxStreakDays: d.maxStreakDays,
           totalDays: d.totalDays,
+          todayChecked: d.todayChecked,
+          serverToday: d.today,
         );
       } catch (_) {
         // 静默：单岛失败不影响其它岛，进详情页时会重新回填

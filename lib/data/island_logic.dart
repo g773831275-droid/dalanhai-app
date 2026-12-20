@@ -10,6 +10,11 @@ String dateStr(DateTime d) {
 
 String todayStr() => dateStr(DateTime.now());
 
+/// 服务端时区（Asia/Shanghai = UTC+8，无夏令时）当天日期，与后端 flashDate 同口径。
+/// 云端打卡镜像日期均为该时区，今日状态判断必须用它对比，禁止用设备本地日期。
+String shanghaiTodayStr() =>
+    dateStr(DateTime.now().toUtc().add(const Duration(hours: 8)));
+
 /// 连续打卡天数（从今天往回数）
 /// 对应 H5 streak(id)：如果今天没打卡则返回 0
 int streak(List<String> checkins) {

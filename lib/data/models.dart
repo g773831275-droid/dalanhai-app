@@ -38,6 +38,13 @@ class AppData {
   /// 群聊消息 {groupId: [GroupMessage]}
   Map<String, List<GroupMessage>> groupMsgs;
 
+  /// 今日状态镜像：服务端"今天"（Asia/Shanghai yyyy-MM-dd，与打卡镜像同批下发）。
+  /// 与设备日期一致才算新鲜——过期即视为状态未知（不冒充未打卡）。
+  String? cloudToday;
+
+  /// {岛屿id: 服务端 todayChecked}——今日打卡状态真源镜像（今日状态修复）
+  Map<String, bool>? cloudTodayChecked;
+
   AppData({
     Map<String, List<String>>? checkins,
     Map<String, int>? cloudStreaks,
@@ -49,12 +56,15 @@ class AppData {
     List<Report>? reports,
     List<String>? blockedUsers,
     Map<String, List<GroupMessage>>? groupMsgs,
+    this.cloudToday,
+    Map<String, bool>? cloudTodayChecked,
   })  : checkins = checkins ?? {},
         certificates = certificates ?? [],
         posts = posts ?? [],
         reports = reports ?? [],
         blockedUsers = blockedUsers ?? [],
-        groupMsgs = groupMsgs ?? {};
+        groupMsgs = groupMsgs ?? {},
+        cloudTodayChecked = cloudTodayChecked;
 
   factory AppData.fromJson(Map<String, dynamic> json) {
     return AppData(
@@ -70,6 +80,10 @@ class AppData {
           ),
       cloudTotals: (json['cloudTotals'] as Map<String, dynamic>?)?.map(
             (k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0),
+          ),
+      cloudToday: json['cloudToday'] as String?,
+      cloudTodayChecked: (json['cloudTodayChecked'] as Map<String, dynamic>?)?.map(
+            (k, v) => MapEntry(k, v == true),
           ),
       certificates: (json['certificates'] as List?)
               ?.map((e) => Certificate.fromJson(e as Map<String, dynamic>))
@@ -106,6 +120,8 @@ class AppData {
         'reports': reports.map((e) => e.toJson()).toList(),
         'blockedUsers': blockedUsers,
         'groupMsgs': groupMsgs.map((k, v) => MapEntry(k, v.map((m) => m.toJson()).toList())),
+        'cloudToday': cloudToday,
+        'cloudTodayChecked': cloudTodayChecked,
       };
 }
 

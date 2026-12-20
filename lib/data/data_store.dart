@@ -6,6 +6,14 @@ import 'island_logic.dart' as logic;
 import 'seed_data.dart';
 import 'dart:math';
 
+/// 今日打卡状态（岛屿节点胶囊显示口径）
+enum TodayCheckState {
+  checked,    // 今日已打卡
+  unchecked,  // 今日未打卡
+  loading,    // 云端回填中，状态未知
+  fail,       // 回填失败/镜像过期，状态未知
+}
+
 /// 全局数据仓库 — ChangeNotifier 驱动 UI 刷新
 ///
 /// 使用方式：
@@ -25,6 +33,45 @@ class DataStore extends ChangeNotifier {
     _data = await Prefs.loadData();
     _loaded = true;
     notifyListeners();
+  }
+
+  // ── 今日打卡状态（v2.0.8 状态修复：真源 = 服务端 todayChecked，按 Asia/Shanghai 判断）──
+
+  /// 打卡镜像同步中（启动/登录回填期间，状态未知不冒充未打卡）
+  bool _checkinMirrorLoading = false;
+
+  /// 回填失败（全部岛屿拉取失败/镜像过期）——芯片显示「同步失败」而非未打卡
+  bool _checkinMirrorFail = false;
+
+  void setCheckinMirrorLoading(bool loading, {bool ok = true}) {
+    _checkinMirrorLoading = loading;
+    if (!loading) _checkinMirrorFail = !ok;
+    notifyListeners();
+  }
+
+  /// 今日打卡状态。判定顺序：
+  /// ① 回填中 → loading；② 回填失败 → fail；③ 服务端 todayChecked 镜像（fresh）→ 真值；
+  /// ④ 镜像过期（cloudToday ≠ 上海今天）→ fail；⑤ 无云端镜像（未登录/纯本地）→ 本地当天记录。
+  TodayCheckState todayStateOf(String islandId) {
+    if (_checkinMirrorLoading) return TodayCheckState.loading;
+    if (_checkinMirrorFail) return TodayCheckState.fail;
+    final st = _data.cloudToday;
+    final sh = logic.shanghaiTodayStr();
+    if (st != null && st.isNotEmpty) {
+      if (st == sh) {
+        final v = _data.cloudTodayChecked?[islandId];
+        if (v != null) return v ? TodayCheckState.checked : TodayCheckState.unchecked;
+        // 今日已回填但缺该岛 todayChecked（旧版本回填残留）→ 以服务端日期镜像判断
+        return checkinsOf(islandId).contains(sh)
+            ? TodayCheckState.checked
+            : TodayCheckState.unchecked;
+      }
+      return TodayCheckState.fail; // 镜像过期：跨自然日未回填/同步失败，状态未知
+    }
+    // 无云端镜像（未登录/纯本地模式）：本地当天打卡记录（登录闸口在打卡链路内）
+    return logic.isCheckedToday(checkinsOf(islandId))
+        ? TodayCheckState.checked
+        : TodayCheckState.unchecked;
   }
 
   // ── 查询 ──
@@ -139,6 +186,7 @@ class DataStore extends ChangeNotifier {
     _data.cloudStreaks?.clear();
     _data.cloudMaxStreaks?.clear();
     _data.cloudTotals?.clear();
+    _data.cloudTodayChecked?.clear();
     _data.certificates.clear();
     _persist();
   }
@@ -156,6 +204,8 @@ class DataStore extends ChangeNotifier {
     int? continueDays,
     int? maxStreakDays,
     int? totalDays,
+    bool? todayChecked,
+    String? serverToday,
   }) {
     _data.checkins[islandId] = List<String>.from(dates);
     // ??= 自愈：老存档/热重载实例上镜像 map 可能为 null，写入时即初始化
@@ -165,6 +215,11 @@ class DataStore extends ChangeNotifier {
     if (maxStreakDays != null) maxStreaks[islandId] = maxStreakDays;
     final totals = _data.cloudTotals ??= <String, int>{};
     if (totalDays != null) totals[islandId] = totalDays;
+    final todayMap = _data.cloudTodayChecked ??= <String, bool>{};
+    if (todayChecked != null) todayMap[islandId] = todayChecked;
+    if (serverToday != null && serverToday.isNotEmpty) {
+      _data.cloudToday = serverToday;
+    }
     if (conquered && !hasCert(islandId)) {
       _data.certificates.add(Certificate(
         island: islandId,

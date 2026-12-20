@@ -402,7 +402,8 @@ class _SelfIsleNode extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final streak = store.streakOf(island.id);
-    final done = store.isCheckedToday(island.id);
+    final state = store.todayStateOf(island.id); // 真源：服务端 todayChecked（Asia/Shanghai）
+    final checked = state == TodayCheckState.checked;
     final total = store.totalDaysOf(island.id);
 
     return GestureDetector(
@@ -450,18 +451,22 @@ class _SelfIsleNode extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 1),
-          // 状态行（合并：今日已打卡 · 累计 27 天）
+          // 状态行（合并：今日已打卡 · 累计 27 天；加载/失败态不带今日前缀，不冒充）
           Text(
-            done ? '今日已打卡 · 累计 $total 天' : '今日未打卡 · 累计 $total 天',
+            switch (state) {
+              TodayCheckState.checked => '今日已打卡 · 累计 $total 天',
+              TodayCheckState.unchecked => '今日未打卡 · 累计 $total 天',
+              _ => '累计 $total 天',
+            },
             style: TextStyle(
               fontSize: 8,
-              fontWeight: done ? FontWeight.w700 : FontWeight.w500,
-              color: done ? const Color(0xFFF2D488) : const Color(0xFF9FB0C8),
+              fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
+              color: checked ? const Color(0xFFF2D488) : const Color(0xFF9FB0C8),
             ),
           ),
           const SizedBox(height: 4),
-          // 打卡入口胶囊（点击进岛内页）
-          _StatusChip(done: done),
+          // 今日状态胶囊（点击进岛内页；已打卡不触发重复打卡）
+          _StatusChip(state: state),
         ],
       ),
     );
@@ -497,20 +502,29 @@ class _StreakBadge extends StatelessWidget {
   }
 }
 
-/// 今日打卡状态胶囊（金色描边小胶囊，仅显示用，点击进岛内页）
+/// 今日打卡状态胶囊（状态驱动：已打卡金色弱化 / 未打卡灰蓝 / 获取中 / 同步失败）
 class _StatusChip extends StatelessWidget {
-  final bool done;
-  const _StatusChip({required this.done});
+  final TodayCheckState state;
+  const _StatusChip({required this.state});
 
   @override
   Widget build(BuildContext context) {
+    final checked = state == TodayCheckState.checked;
+    final (label, dotColor, textColor, borderColor) = switch (state) {
+      TodayCheckState.checked => (
+          '今日已打卡', AppColors.gold, const Color(0xFFF2D488), AppColors.gold.withValues(alpha: 0.85)),
+      TodayCheckState.unchecked => (
+          '今日未打卡', AppColors.subDark, const Color(0xFF9FB0C8), AppColors.subDark.withValues(alpha: 0.9)),
+      TodayCheckState.loading => (
+          '获取中…', AppColors.textHint, AppColors.textHint, AppColors.textHint.withValues(alpha: 0.6)),
+      _ => (
+          '状态同步失败', AppColors.coral, const Color(0xFFE45B3A), AppColors.coral.withValues(alpha: 0.55)),
+    };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: done ? AppColors.gold.withValues(alpha: 0.85) : AppColors.subDark.withValues(alpha: 0.9),
-        ),
+        border: Border.all(color: borderColor),
         color: AppColors.abyss.withValues(alpha: 0.55),
       ),
       child: Row(
@@ -521,17 +535,17 @@ class _StatusChip extends StatelessWidget {
             height: 5,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: done ? AppColors.gold : AppColors.subDark,
-              boxShadow: done ? [BoxShadow(color: AppColors.gold.withValues(alpha: 0.8), blurRadius: 6)] : null,
+              color: dotColor,
+              boxShadow: checked ? [BoxShadow(color: AppColors.gold.withValues(alpha: 0.8), blurRadius: 6)] : null,
             ),
           ),
           const SizedBox(width: 5),
           Text(
-            '今日打卡',
+            label,
             style: TextStyle(
               fontSize: 8.5,
-              fontWeight: FontWeight.w700,
-              color: done ? const Color(0xFFF2D488) : const Color(0xFF9FB0C8),
+              fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
+              color: textColor,
             ),
           ),
         ],
