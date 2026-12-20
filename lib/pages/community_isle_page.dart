@@ -180,21 +180,6 @@ class _HeroCard extends StatelessWidget {
               color: isLighthouse ? AppColors.goldLight : AppColors.textSecondary,
             ),
           ),
-          if (isLighthouse) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: AppColors.gold.withValues(alpha: 0.5)),
-                color: AppColors.gold.withValues(alpha: 0.08),
-              ),
-              child: const Text(
-                '导向自我成长 · 拒绝对立引战',
-                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppColors.goldLight),
-              ),
-            ),
-          ],
         ],
       ),
     );
