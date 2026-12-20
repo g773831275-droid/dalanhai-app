@@ -367,7 +367,6 @@ class _RoutePainter extends CustomPainter {
     [Offset(52.0, 282.3), Offset(100.1, 314.8), Offset(148.2, 318.3)],  // 清心 → 戒烟
     [Offset(148.2, 318.3), Offset(196.3, 315.8), Offset(244.4, 282.3)], // 戒烟 → 健身
     [Offset(244.4, 282.3), Offset(292.5, 311.8), Offset(330.0, 315.1)], // 健身 → 早睡
-    [Offset(325.9, 161.7), Offset(348.0, 237.0), Offset(340.6, 315.1)], // 形象 → 早睡（凸右 14.7dp，穿形象岛名文字后方）
   ];
 
   @override
