@@ -600,17 +600,25 @@ class _GhostNode extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
-      opacity: 0.45,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Image.asset('assets/islands/ghost_island.webp', width: 67.4),
-          const SizedBox(height: 3),
-          const Text('未建设岛屿',
-              style: TextStyle(fontSize: 9, color: AppColors.textHint)),
-        ],
-      ),
+    // 可读性修正：仅插画保留置灰弱化（不可伪装成可用入口），文字脱离整节点暗化，
+    // 提亮到累计天数同色系 #9FB0C8（早睡岛「累计 xx 天」代码核对口径）
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Opacity(
+          opacity: 0.45,
+          child: Image.asset('assets/islands/ghost_island.webp', width: 67.4),
+        ),
+        const SizedBox(height: 3),
+        const Text('未建设岛屿',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF9FB0C8))),
+        const SizedBox(height: 2),
+        Text('远景·尚未开放',
+            style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFF9FB0C8).withValues(alpha: 0.9))),
+      ],
     );
   }
 }
