@@ -1,3 +1,5 @@
+import 'dart:math' show pi;
+
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
 import '../data/models.dart';
@@ -214,20 +216,20 @@ class _ChartBasePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
 
-    // 深蓝黑近平底（弱渐变：仅极轻微的深度变化，不做明显渐变）
+    // 1 基底近平渐变（不变：#061A2E → #051426 → abyss）
     canvas.drawRect(rect, Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: const [
-          Color(0xFF061A2E), // 定稿主深海蓝
+          Color(0xFF061A2E),
           Color(0xFF051426),
-          AppColors.abyss, // #04101F
+          AppColors.abyss,
         ],
         stops: const [0.0, 0.55, 1.0],
       ).createShader(rect));
 
-    // 极弱中央柔光（ocean 同源，低到几乎不可察觉，只为打破纯平）
+    // 2 极弱中央柔光（不变）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
         center: const Alignment(0, -0.2),
@@ -235,7 +237,7 @@ class _ChartBasePainter extends CustomPainter {
         colors: [AppColors.ocean.withValues(alpha: 0.10), Colors.transparent],
       ).createShader(rect));
 
-    // 局部暗金低对比光斑（灯塔下方 + 近海自律区，各一小片，对比极低）
+    // 3 局部暗金光斑 ×2（不变）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
         center: const Alignment(0, -0.42),
@@ -249,7 +251,29 @@ class _ChartBasePainter extends CustomPainter {
         colors: [AppColors.gold.withValues(alpha: 0.035), Colors.transparent],
       ).createShader(rect));
 
-    // 经纬网（sky 同源，克制的淡蓝）
+    // 4 大陆剪影 ×2（右上/左下低对比浅蓝地块，暗金海岸描边）
+    final landFill = Paint()..color = const Color(0xFF0E2A4A).withValues(alpha: 0.26);
+    final landEdge = Paint()
+      ..color = const Color(0xFF8B794A).withValues(alpha: 0.12)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final landTR = Path()
+      ..moveTo(size.width * 0.70, size.height * 0.02)
+      ..quadraticBezierTo(size.width * 0.92, size.height * 0.04, size.width * 0.995, size.height * 0.15)
+      ..quadraticBezierTo(size.width * 0.96, size.height * 0.21, size.width * 0.87, size.height * 0.19)
+      ..quadraticBezierTo(size.width * 0.77, size.height * 0.17, size.width * 0.70, size.height * 0.09)
+      ..close();
+    canvas.drawPath(landTR, landFill);
+    canvas.drawPath(landTR, landEdge);
+    final landBL = Path()
+      ..moveTo(0, size.height * 0.88)
+      ..quadraticBezierTo(size.width * 0.10, size.height * 0.90, size.width * 0.20, size.height * 0.97)
+      ..quadraticBezierTo(size.width * 0.12, size.height * 0.998, 0, size.height * 0.998)
+      ..close();
+    canvas.drawPath(landBL, landFill);
+    canvas.drawPath(landBL, landEdge);
+
+    // 5 经纬网（不变）+ 古海图同心大圆环两道（gold 极低对比）
     final grid = Paint()
       ..color = AppColors.sky.withValues(alpha: 0.045)
       ..strokeWidth = 1;
@@ -260,38 +284,59 @@ class _ChartBasePainter extends CustomPainter {
     for (double y = step; y < size.height; y += step) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
+    final ring = Paint()
+      ..color = AppColors.gold.withValues(alpha: 0.045)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawCircle(Offset(size.width / 2, size.height * 0.46), size.width * 0.46, ring);
+    canvas.drawCircle(Offset(size.width / 2, size.height * 0.46), size.width * 0.34,
+        ring..color = AppColors.gold.withValues(alpha: 0.035));
 
-    // 边缘暗角（轻，聚焦中央）
+    // 6 暗海岸带：四周内阴影 + 右上/左下海岸弧（暗金描边，低对比）
+    final topShade = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment(0, 0.12),
+        colors: [Colors.black.withValues(alpha: 0.22), Colors.transparent],
+      ).createShader(rect);
+    canvas.drawRect(rect, topShade);
+    final bottomShade = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment(0, 0.86),
+        colors: [Colors.black.withValues(alpha: 0.30), Colors.transparent],
+      ).createShader(rect);
+    canvas.drawRect(rect, bottomShade);
+
+    final coastBand = Paint()
+      ..color = Colors.black.withValues(alpha: 0.08)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 18;
+    final coastLine = Paint()
+      ..color = const Color(0xFF8B794A).withValues(alpha: 0.16)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    // 右上角海岸弧
+    final trOuter = Rect.fromCircle(center: Offset(size.width, 0), radius: size.width * 0.52);
+    canvas.drawArc(trOuter, pi / 2, pi / 2, false, coastBand);
+    canvas.drawArc(Rect.fromCircle(center: Offset(size.width, 0), radius: size.width * 0.52 + 13),
+        pi / 2, pi / 2, false, coastLine);
+    // 左下角海岸弧
+    final blOuter = Rect.fromCircle(center: Offset(0, size.height), radius: size.width * 0.44);
+    canvas.drawArc(blOuter, -pi / 2, pi / 2, false, coastBand);
+    canvas.drawArc(Rect.fromCircle(center: Offset(0, size.height), radius: size.width * 0.44 + 13),
+        -pi / 2, pi / 2, false, coastLine);
+
+    // 7 边缘暗角（不变）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
         radius: 1.15,
         colors: [Colors.transparent, Colors.black.withValues(alpha: 0.26)],
         stops: const [0.62, 1.0],
       ).createShader(rect));
-
-    // 罗盘（左下装饰，暗金）
-    _compass(canvas, Offset(46, size.height - 54), 24);
   }
 
-  void _compass(Canvas canvas, Offset c, double r) {
-    final ring = Paint()
-      ..color = AppColors.gold.withValues(alpha: 0.20)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    canvas.drawCircle(c, r, ring);
-    canvas.drawCircle(c, r * 0.62, ring..strokeWidth = 0.8);
-    final star = Path()
-      ..moveTo(c.dx, c.dy - r)
-      ..lineTo(c.dx + r * 0.18, c.dy - r * 0.18)
-      ..lineTo(c.dx + r, c.dy)
-      ..lineTo(c.dx + r * 0.18, c.dy + r * 0.18)
-      ..lineTo(c.dx, c.dy + r)
-      ..lineTo(c.dx - r * 0.18, c.dy + r * 0.18)
-      ..lineTo(c.dx - r, c.dy)
-      ..lineTo(c.dx - r * 0.18, c.dy - r * 0.18)
-      ..close();
-    canvas.drawPath(star, Paint()..color = AppColors.gold.withValues(alpha: 0.22));
-  }
+  // 罗盘按定稿要求完全不画
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
@@ -300,41 +345,37 @@ class _ChartBasePainter extends CustomPainter {
 // ── 虚线航线（设计画布坐标系，弱化装饰） ─────────────────
 
 class _RoutePainter extends CustomPainter {
-  static const List<List<Offset>> _segments = [
-    [Offset(196.5, 65.5), Offset(67.1, 187.7)],  // 灯塔 → 兴趣
-    [Offset(196.5, 65.5), Offset(325.9, 187.7)], // 灯塔 → 形象
-    [Offset(67.1, 187.7), Offset(196.5, 225.7)], // 兴趣 → 学习
-    [Offset(196.5, 225.7), Offset(325.9, 187.7)], // 学习 → 形象
-    [Offset(67.1, 187.7), Offset(52.0, 292.3)],  // 兴趣 → 清心
-    [Offset(52.0, 292.3), Offset(148.2, 328.6)], // 清心 → 戒烟
-    [Offset(148.2, 328.6), Offset(244.4, 292.3)], // 戒烟 → 健身
-    [Offset(244.4, 292.3), Offset(340.6, 325.4)], // 健身 → 早睡
+  // 低透明度金色二次贝塞尔虚线（图 2 方向）：[起, 控, 终]（设计画布坐标）
+  static const List<List<Offset>> _curves = [
+    [Offset(196.5, 65.5), Offset(116.7, 110.6), Offset(67.1, 187.7)],   // 灯塔 → 兴趣
+    [Offset(196.5, 65.5), Offset(276.3, 110.6), Offset(325.9, 187.7)],  // 灯塔 → 形象
+    [Offset(67.1, 187.7), Offset(131.8, 192.0), Offset(196.5, 225.7)],  // 兴趣 → 学习
+    [Offset(196.5, 225.7), Offset(261.2, 192.0), Offset(325.9, 187.7)], // 学习 → 形象
+    [Offset(67.1, 187.7), Offset(44.0, 240.0), Offset(52.0, 292.3)],    // 兴趣 → 清心
+    [Offset(52.0, 292.3), Offset(100.1, 325.0), Offset(148.2, 328.6)],  // 清心 → 戒烟
+    [Offset(148.2, 328.6), Offset(196.3, 326.0), Offset(244.4, 292.3)], // 戒烟 → 健身
+    [Offset(244.4, 292.3), Offset(292.5, 322.0), Offset(340.6, 325.4)], // 健身 → 早睡
   ];
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFF9FB0C8).withValues(alpha: 0.20)
-      ..strokeWidth = 1
+      ..color = AppColors.gold.withValues(alpha: 0.30)
+      ..strokeWidth = 1.2
       ..style = PaintingStyle.stroke;
 
-    for (final seg in _segments) {
-      _drawDashed(canvas, seg[0], seg[1], paint);
-    }
-  }
-
-  void _drawDashed(Canvas canvas, Offset a, Offset b, Paint paint) {
-    final dir = (b - a);
-    final len = dir.distance;
-    if (len < 12) return;
-    final unit = dir / len;
-    const dashLen = 5.0;
-    const gapLen = 8.0;
-    double t = 0;
-    while (t < len) {
-      final end = (t + dashLen).clamp(0.0, len);
-      canvas.drawLine(a + unit * t, a + unit * end, paint);
-      t = end + gapLen;
+    for (final c in _curves) {
+      final path = Path()
+        ..moveTo(c[0].dx, c[0].dy)
+        ..quadraticBezierTo(c[1].dx, c[1].dy, c[2].dx, c[2].dy);
+      // 沿贝塞尔 metric 分段提取虚线（dash 6 / gap 8）
+      final metric = path.computeMetrics().first;
+      double dist = 0;
+      while (dist < metric.length) {
+        final end = (dist + 6.0).clamp(0.0, metric.length);
+        canvas.drawPath(metric.extractPath(dist, end), paint);
+        dist = end + 8.0;
+      }
     }
   }
 
