@@ -14,7 +14,7 @@ const Map<String, String> kCloudIslandKeys = <String, String>{
   'qingxin': 'clear-mind', // 清心岛
   'jieyan': 'quit-smoke', // 戒烟岛
   'jianshen': 'fitness', // 健身岛
-  'zaoshui': 'early-sleep', // 早睡岛
+  'zaoshui': 'sleep', // 早睡岛（后端 FLASH_ISLAND_IDS 白名单 key，DB 实锤）
 };
 
 /// 后端 island key → 本地 Island.id（详情页显示岛名用）
@@ -97,7 +97,7 @@ class CloudPost {
   final List<String> coverKeys;
   final String content;
   final CloudAuthor author;
-  final String? island; // fitness / quit-smoke / early-sleep / clear-mind
+  final String? island; // fitness / quit-smoke / sleep / clear-mind
   final List<String> tags; // 无 # 前缀（展示时自行拼 #）
   final int likeCount;
   final bool liked;

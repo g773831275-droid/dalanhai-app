@@ -43,7 +43,7 @@ class _ComposerPageState extends State<ComposerPage> {
     '清心岛': 'clear-mind',
     '戒烟岛': 'quit-smoke',
     '健身岛': 'fitness',
-    '早睡岛': 'early-sleep',
+    '早睡岛': 'sleep',
   };
 
   final _picker = ImagePicker();

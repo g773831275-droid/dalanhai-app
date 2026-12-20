@@ -453,7 +453,7 @@ class CloudApi {
   }
 
   // ── 发帖（v2.6.1：多图 attachUrls / 视频 duration；v2.9.2：+island/tags）──
-  /// [island] 后端枚举 key（clear-mind/quit-smoke/fitness/early-sleep，可空）
+  /// [island] 后端枚举 key（clear-mind/quit-smoke/fitness/sleep，可空）
   /// [tags] 标签数组（后端白名单校验 + 自动去 # 前缀，≤7 个）
   Future<Map<String, dynamic>> createPost({
     required String type, // text | image | video
@@ -510,7 +510,7 @@ class CloudApi {
   // ════════════════════════════════════════════════════════
 
   /// 瀑布流列表（GET /api/post/list）
-  /// [islandKey] 后端枚举：all/fitness/quit-smoke/early-sleep/clear-mind
+  /// [islandKey] 后端枚举：all/fitness/quit-smoke/sleep/clear-mind
   /// （本地 Island.id → 后端 key 用 [kCloudIslandKeys] 映射）
   /// [tag] 标签筛选（清心岛/戒烟岛/健身岛/早睡岛/日更/新船员/妙招/装备党，
   /// 后端自动兼容带 #/不带 #）；[sort] latest 最新时序 | hot 热度；[size] 上限 20
