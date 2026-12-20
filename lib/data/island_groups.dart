@@ -36,7 +36,6 @@ class IsleGroup {
   final String name;
   final String en;
   final String asset;        // 群岛插画（assets/islands/ 下）
-  final Alignment pos;       // 海图位置（Alignment 空间）
   final String coreFunc;     // 核心功能
   final List<SubIsle> isles;
 
@@ -45,7 +44,6 @@ class IsleGroup {
     required this.name,
     required this.en,
     required this.asset,
-    required this.pos,
     required this.coreFunc,
     required this.isles,
   });
@@ -59,7 +57,6 @@ const List<IsleGroup> kIsleGroups = [
     name: '兴趣群岛',
     en: 'INTEREST ISLES',
     asset: 'assets/islands/cluster_interest.webp',
-    pos: Alignment(-0.55, -0.14),
     coreFunc: '兴趣晒帖 · 话题广场 · 同好组队',
     isles: [
       SubIsle(id: 'game', name: '游戏岛', en: 'GAME', emoji: '🎮',
@@ -96,7 +93,6 @@ const List<IsleGroup> kIsleGroups = [
     name: '学习群岛',
     en: 'LEARNING ISLES',
     asset: 'assets/islands/cluster_learning.webp',
-    pos: Alignment(0.0, 0.04),
     coreFunc: '学习打卡 · 资料分享 · 经验问答',
     isles: [
       SubIsle(id: 'finance', name: '理财岛', en: 'SAVE', emoji: '💰',
@@ -124,7 +120,6 @@ const List<IsleGroup> kIsleGroups = [
     name: '形象提升群岛',
     en: 'IMAGE ISLES',
     asset: 'assets/islands/cluster_image.webp',
-    pos: Alignment(0.58, -0.14),
     coreFunc: '真人改造晒图 · 避坑帖子 · 好物测评',
     isles: [
       SubIsle(id: 'fashion', name: '穿搭岛', en: 'STYLE', emoji: '👔',
@@ -150,19 +145,44 @@ const SubIsle kLighthouseIsle = SubIsle(
   topics: ['恋爱套路识别', '婚恋清醒认知', '恋爱止损经验', '亲密关系自我成长'],
 );
 
-/// 情感避坑灯塔在海图上的位置（顶部居中，醒目）— 按岛屿页新版定稿校准
-const Alignment kLighthousePos = Alignment(0.0, -0.52);
+/// ── 海图设计画布（岛屿主页-航海图-v2 SVG 定稿校准，2026-12-20）──
+/// 画布 393x441 逻辑像素 = SVG(960 宽) × 0.4094，图表区自分区标题下至申请按钮上沿。
+/// FittedBox scaleDown 适配：大屏 1:1、小屏等比缩小，布局所见即所得。
+const Size kChartDesignSize = Size(393, 441);
 
-/// 未建设岛屿远景占位位置（右上角）
-const Alignment kGhostPos = Alignment(0.64, -0.55);
+/// 节点布局：dx = 节点中心 x，dy = 插画顶 y（画布坐标，SVG v2 实测换算）
+/// 情感避坑灯塔
+const Offset kLighthouseLayout = Offset(196.5, 19.6);
 
-/// 自律四岛海图位置（写死锚点，永不个性化漂移——老用户找岛效率红线）
-/// 按岛屿页新版定稿：清心/健身/早睡近海一行，戒烟岛下方居中
-const Map<String, Alignment> kSelfIslePos = {
-  'qingxin': Alignment(-0.65, 0.38),
-  'jieyan': Alignment(-0.36, 0.64),
-  'jianshen': Alignment(0.15, 0.52),
-  'zaoshui': Alignment(0.70, 0.52),
+/// 未建设岛屿（右上，置灰不可点）
+const Offset kGhostLayout = Offset(332.4, 28.7);
+
+/// 群岛聚合 {群 id: 布局坐标}
+const Map<String, Offset> kClusterLayout = {
+  'interest': Offset(67.1, 152.3),
+  'learning': Offset(196.5, 189.1),
+  'image': Offset(325.9, 152.3),
+};
+
+/// 自律四岛（写死锚点，永不个性化漂移——老用户找岛效率红线）
+const Map<String, Offset> kSelfIsleLayout = {
+  'qingxin': Offset(52.0, 259.5),
+  'jieyan': Offset(148.2, 295.5),
+  'jianshen': Offset(244.4, 259.5),
+  'zaoshui': Offset(340.6, 292.3),
+};
+
+/// 插画显示宽（按 SVG v2 等比高度换算，各岛宽随素材比例略不同）
+const Map<String, double> kSelfIsleWidth = {
+  'qingxin': 74.7,
+  'jieyan': 70.9,
+  'jianshen': 74.0,
+  'zaoshui': 77.2,
+};
+const Map<String, double> kClusterWidth = {
+  'interest': 83.7,
+  'learning': 83.0,
+  'image': 74.1,
 };
 
 /// 自律四岛海图插画映射
