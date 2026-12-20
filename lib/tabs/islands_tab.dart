@@ -390,7 +390,7 @@ class _RoutePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-// ── 自律四岛节点（插画 + 角标 + 岛名/岛训/状态/胶囊，图二定稿口径） ──
+// ── 自律四岛节点（插画 + 角标 + 岛名/英文/累计天数/状态胶囊） ──
 
 class _SelfIsleNode extends StatelessWidget {
   final dynamic store;
@@ -403,7 +403,6 @@ class _SelfIsleNode extends StatelessWidget {
   Widget build(BuildContext context) {
     final streak = store.streakOf(island.id);
     final state = store.todayStateOf(island.id); // 真源：服务端 todayChecked（Asia/Shanghai）
-    final checked = state == TodayCheckState.checked;
     final total = store.totalDaysOf(island.id);
 
     return GestureDetector(
@@ -438,30 +437,14 @@ class _SelfIsleNode extends StatelessWidget {
                   style: const TextStyle(fontFamily: 'Cinzel', fontSize: 8, color: AppColors.copper, letterSpacing: 1.5)),
             ],
           ),
-          const SizedBox(height: 1),
-          // 岛训
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 132),
-            child: Text(
-              '"${island.slogan}"',
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 8, color: Color(0xFF9FB0C8)),
-            ),
-          ),
-          const SizedBox(height: 1),
-          // 状态行（合并：今日已打卡 · 累计 27 天；加载/失败态不带今日前缀，不冒充）
+          const SizedBox(height: 2),
+          // 累计天数（纯统计口径：不随今日打卡状态变色，不表达今日状态）
           Text(
-            switch (state) {
-              TodayCheckState.checked => '今日已打卡 · 累计 $total 天',
-              TodayCheckState.unchecked => '今日未打卡 · 累计 $total 天',
-              _ => '累计 $total 天',
-            },
-            style: TextStyle(
-              fontSize: 8,
-              fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
-              color: checked ? const Color(0xFFF2D488) : const Color(0xFF9FB0C8),
+            '累计 $total 天',
+            style: const TextStyle(
+              fontSize: 8.5,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF9FB0C8),
             ),
           ),
           const SizedBox(height: 4),
