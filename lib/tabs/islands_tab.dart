@@ -155,6 +155,16 @@ class _ChartArea extends StatelessWidget {
               child: Stack(
                   clipBehavior: Clip.none,
                   children: [
+                    // 左上大陆装饰（极淡 0.20，烘焙雾化朝右下淡出；底色之上、航线之下）
+                    Positioned(
+                      left: -6,
+                      top: -4,
+                      width: 145,
+                      child: Opacity(
+                        opacity: 0.20,
+                        child: Image.asset('assets/islands/land_tl.webp'),
+                      ),
+                    ),
                     // 虚线航线（弱化装饰）
                     Positioned.fill(child: CustomPaint(painter: _RoutePainter())),
                     // 未建设岛屿（远景占位，不可点）
