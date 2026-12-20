@@ -51,9 +51,20 @@ class _IslandsTabState extends State<IslandsTab> {
         Expanded(child: _ChartArea(store: store)),
         // 开辟新航线（申请岛主）——Column 固定槽位，与海图区结构隔离，永不被遮挡
         // shell 为 extendBody:true → 底部让位 96+16=112（2026-12-21 申请入口同步上移 16dp）
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 112),
-          child: _CreateButton(onTap: () => _showCreateToast(context)),
+        // 槽区连续背景（A+ 衔接修正）：起点咬住海图底缘 #0F2C50 → 终点 #0C2440（导航毛玻璃透出），
+        // 全程单调缓降无硬线，不落回 shell #040F1D
+        Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF0F2C50), Color(0xFF0C2440)],
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 112),
+            child: _CreateButton(onTap: () => _showCreateToast(context)),
+          ),
         ),
       ],
     );
@@ -224,7 +235,7 @@ class _ChartBasePainter extends CustomPainter {
         colors: const [
           Color(0xFF071E38), // 顶部过渡（衔接公告栏暗底）
           Color(0xFF0F3057), // 主海面（纯蓝，亮度 +40%，对齐参考 #123049）
-          Color(0xFF0C2540), // 底部（微暗但不再发黑）
+          Color(0xFF0F2C50), // 底部（A+ 折中末色：与槽区连续层起点同值，无接缝）
         ],
         stops: const [0.0, 0.5, 1.0],
       ).createShader(rect));
@@ -307,13 +318,7 @@ class _ChartBasePainter extends CustomPainter {
         colors: [Colors.black.withValues(alpha: 0.12), Colors.transparent],
       ).createShader(rect);
     canvas.drawRect(rect, topShade);
-    final bottomShade = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.bottomCenter,
-        end: Alignment(0, 0.86),
-        colors: [Colors.black.withValues(alpha: 0.20), Colors.transparent],
-      ).createShader(rect);
-    canvas.drawRect(rect, bottomShade);
+    // bottomShade 已归零（A+ 衔接修正）：海图底缘不再被压暗，与槽区连续层无缝
 
     final coastBand = Paint()
       ..color = Colors.black.withValues(alpha: 0.08)
@@ -334,11 +339,11 @@ class _ChartBasePainter extends CustomPainter {
     canvas.drawArc(Rect.fromCircle(center: Offset(0, size.height), radius: size.width * 0.44 + 13),
         -pi / 2, pi / 2, false, coastLine);
 
-    // 7 边缘暗角（不变）
+    // 7 边缘暗角（A+ 衔接修正：0.18 → 0.10 起步，避免底缘被压出亮暗台阶）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
         radius: 1.15,
-        colors: [Colors.transparent, Colors.black.withValues(alpha: 0.18)],
+        colors: [Colors.transparent, Colors.black.withValues(alpha: 0.10)],
         stops: const [0.66, 1.0],
       ).createShader(rect));
   }
@@ -779,7 +784,8 @@ class _CreateButton extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          color: AppColors.abyss.withValues(alpha: 0.78),
+          // A+ 衔接修正：abyss@0.78 → @0.15 极淡填充，消除暗色贴片；描边/文字/热区/点击逻辑不动
+          color: AppColors.abyss.withValues(alpha: 0.15),
           border: Border.all(color: AppColors.gold.withValues(alpha: 0.55), width: 1.5),
           boxShadow: AppColors.cardShadow,
         ),
