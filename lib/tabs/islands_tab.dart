@@ -562,7 +562,7 @@ class _ClusterNode extends StatelessWidget {
           Image.asset(group.asset, width: kClusterWidth[group.id]!),
           const SizedBox(height: 3),
           Text(group.name,
-              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFFF2EFE5), letterSpacing: 1)),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFF2EFE5), letterSpacing: 0.5)),
         ],
       ),
     );
@@ -586,7 +586,7 @@ class _LighthouseNode extends StatelessWidget {
           Image.asset('assets/islands/lighthouse.webp', width: 89.3),
           const SizedBox(height: 3),
           const Text('情感避坑灯塔',
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFFF2EFE5), letterSpacing: 1)),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFFF2EFE5), letterSpacing: 0.5)),
         ],
       ),
     );
