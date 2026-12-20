@@ -166,10 +166,10 @@ const Map<String, Offset> kClusterLayout = {
 
 /// 自律四岛（写死锚点，永不个性化漂移——老用户找岛效率红线）
 const Map<String, Offset> kSelfIsleLayout = {
-  'qingxin': Offset(52.0, 239.5),   // 纵向上移 20dp（2026-12-21）
-  'jieyan': Offset(148.2, 275.5),
-  'jianshen': Offset(244.4, 239.5),
-  'zaoshui': Offset(340.6, 272.3),
+  'qingxin': Offset(52.0, 245.5),   // 纵向上移 20dp（2026-12-21）
+  'jieyan': Offset(148.2, 281.5),
+  'jianshen': Offset(244.4, 245.5),
+  'zaoshui': Offset(340.6, 278.3),
 };
 
 /// 插画显示宽（按 SVG v2 等比高度换算，各岛宽随素材比例略不同）
