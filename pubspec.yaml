@@ -133,6 +133,7 @@ flutter:
   assets:
     - assets/fonts/
     - assets/images/
+    - assets/islands/
     - assets/stickers/pack_daily/
     - assets/stickers/pack_sea/
 
