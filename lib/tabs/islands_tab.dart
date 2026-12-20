@@ -216,15 +216,15 @@ class _ChartBasePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
 
-    // 1 基底：H5 body 同源渐变（abyss → bgMid → abyss），顶部与 shell 背景同色消除接缝
+    // 1 基底：方案 B 提亮（顶部衔接公告栏暗底 → 中部纯蓝 #0F3057 → 底部微暗保持蓝相）
     canvas.drawRect(rect, Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: const [
-          AppColors.abyss, // #04101F（= shell 背景，接缝同色）
-          AppColors.bgMid, // #061A34（H5 body 中段）
-          AppColors.abyss,
+          Color(0xFF071E38), // 顶部过渡（衔接公告栏暗底）
+          Color(0xFF0F3057), // 主海面（纯蓝，亮度 +40%，对齐参考 #123049）
+          Color(0xFF0C2540), // 底部（微暗但不再发黑）
         ],
         stops: const [0.0, 0.5, 1.0],
       ).createShader(rect));
@@ -259,7 +259,7 @@ class _ChartBasePainter extends CustomPainter {
       ).createShader(rect));
 
     // 4 大陆剪影 ×2（暖化海军蓝地块，暗金海岸描边）
-    final landFill = Paint()..color = const Color(0xFF12283E).withValues(alpha: 0.28);
+    final landFill = Paint()..color = const Color(0xFF1A3A5C).withValues(alpha: 0.16);
     final landEdge = Paint()
       ..color = const Color(0xFF8B794A).withValues(alpha: 0.12)
       ..style = PaintingStyle.stroke
@@ -311,7 +311,7 @@ class _ChartBasePainter extends CustomPainter {
       ..shader = LinearGradient(
         begin: Alignment.bottomCenter,
         end: Alignment(0, 0.86),
-        colors: [Colors.black.withValues(alpha: 0.30), Colors.transparent],
+        colors: [Colors.black.withValues(alpha: 0.20), Colors.transparent],
       ).createShader(rect);
     canvas.drawRect(rect, bottomShade);
 
@@ -338,8 +338,8 @@ class _ChartBasePainter extends CustomPainter {
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
         radius: 1.15,
-        colors: [Colors.transparent, Colors.black.withValues(alpha: 0.26)],
-        stops: const [0.62, 1.0],
+        colors: [Colors.transparent, Colors.black.withValues(alpha: 0.18)],
+        stops: const [0.66, 1.0],
       ).createShader(rect));
   }
 
