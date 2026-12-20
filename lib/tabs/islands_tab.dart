@@ -216,134 +216,35 @@ class _ChartBasePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
 
-    // 1 基底：H5 body 同源渐变（abyss → bgMid → abyss），顶部与 shell 背景同色消除接缝
+    // 1 基底：App 统一暖深蓝底（H5 body 同源：abyss → bgMid → abyss，无海图纹理）
     canvas.drawRect(rect, Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: const [
-          AppColors.abyss, // #04101F（= shell 背景，接缝同色）
-          AppColors.bgMid, // #061A34（H5 body 中段）
+          AppColors.abyss, // #04101F 顶部与 shell/公告栏背景同色 → 无接缝
+          AppColors.bgMid, // #061A34 中段微亮（H5 口径）
           AppColors.abyss,
         ],
         stops: const [0.0, 0.5, 1.0],
       ).createShader(rect));
 
-    // 2 H5 双径向柔光（bgGlow1/bgGlow2 同源，弱化）
+    // 2 极弱均匀双柔光（bgGlow1/bgGlow2 同源，均匀不可聚焦，仅作 App 层次）
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
-        center: const Alignment(0, -0.15),
-        radius: 0.8,
+        center: const Alignment(0, -0.2),
+        radius: 0.85,
         colors: [AppColors.bgGlow1.withValues(alpha: 0.10), Colors.transparent],
       ).createShader(rect));
     canvas.drawRect(rect, Paint()
       ..shader = RadialGradient(
         center: const Alignment(0, 0.75),
         radius: 0.7,
-        colors: [AppColors.bgGlow2.withValues(alpha: 0.12), Colors.transparent],
-      ).createShader(rect));
-
-    // 3 极弱暖金过渡（copper 低对比，衔接公告栏暖金氛围；非棕黄非高饱和）
-    canvas.drawRect(rect, Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(0, -0.30),
-        radius: 0.55,
-        colors: [AppColors.copper.withValues(alpha: 0.05), Colors.transparent],
-      ).createShader(rect));
-    // 局部暗金光斑（自律近海区，保留）
-    canvas.drawRect(rect, Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(0, 0.55),
-        radius: 0.5,
-        colors: [AppColors.gold.withValues(alpha: 0.035), Colors.transparent],
-      ).createShader(rect));
-
-    // 4 大陆剪影 ×2（暖化海军蓝地块，暗金海岸描边）
-    final landFill = Paint()..color = const Color(0xFF12283E).withValues(alpha: 0.28);
-    final landEdge = Paint()
-      ..color = const Color(0xFF8B794A).withValues(alpha: 0.12)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    final landTR = Path()
-      ..moveTo(size.width * 0.70, size.height * 0.02)
-      ..quadraticBezierTo(size.width * 0.92, size.height * 0.04, size.width * 0.995, size.height * 0.15)
-      ..quadraticBezierTo(size.width * 0.96, size.height * 0.21, size.width * 0.87, size.height * 0.19)
-      ..quadraticBezierTo(size.width * 0.77, size.height * 0.17, size.width * 0.70, size.height * 0.09)
-      ..close();
-    canvas.drawPath(landTR, landFill);
-    canvas.drawPath(landTR, landEdge);
-    final landBL = Path()
-      ..moveTo(0, size.height * 0.88)
-      ..quadraticBezierTo(size.width * 0.10, size.height * 0.90, size.width * 0.20, size.height * 0.97)
-      ..quadraticBezierTo(size.width * 0.12, size.height * 0.998, 0, size.height * 0.998)
-      ..close();
-    canvas.drawPath(landBL, landFill);
-    canvas.drawPath(landBL, landEdge);
-
-    // 5 经纬网（改暖金极低对比，向图2 靠拢）+ 古海图同心大圆环两道
-    final grid = Paint()
-      ..color = AppColors.gold.withValues(alpha: 0.032)
-      ..strokeWidth = 1;
-    const step = 52.0;
-    for (double x = step; x < size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-    }
-    for (double y = step; y < size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-    final ring = Paint()
-      ..color = AppColors.gold.withValues(alpha: 0.045)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    canvas.drawCircle(Offset(size.width / 2, size.height * 0.46), size.width * 0.46, ring);
-    canvas.drawCircle(Offset(size.width / 2, size.height * 0.46), size.width * 0.34,
-        ring..color = AppColors.gold.withValues(alpha: 0.035));
-
-    // 6 暗海岸带：四周内阴影 + 右上/左下海岸弧（暗金描边，低对比）
-    final topShade = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment(0, 0.10),
-        colors: [Colors.black.withValues(alpha: 0.12), Colors.transparent],
-      ).createShader(rect);
-    canvas.drawRect(rect, topShade);
-    final bottomShade = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.bottomCenter,
-        end: Alignment(0, 0.86),
-        colors: [Colors.black.withValues(alpha: 0.30), Colors.transparent],
-      ).createShader(rect);
-    canvas.drawRect(rect, bottomShade);
-
-    final coastBand = Paint()
-      ..color = Colors.black.withValues(alpha: 0.08)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 18;
-    final coastLine = Paint()
-      ..color = const Color(0xFF8B794A).withValues(alpha: 0.16)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    // 右上角海岸弧
-    final trOuter = Rect.fromCircle(center: Offset(size.width, 0), radius: size.width * 0.52);
-    canvas.drawArc(trOuter, pi / 2, pi / 2, false, coastBand);
-    canvas.drawArc(Rect.fromCircle(center: Offset(size.width, 0), radius: size.width * 0.52 + 13),
-        pi / 2, pi / 2, false, coastLine);
-    // 左下角海岸弧
-    final blOuter = Rect.fromCircle(center: Offset(0, size.height), radius: size.width * 0.44);
-    canvas.drawArc(blOuter, -pi / 2, pi / 2, false, coastBand);
-    canvas.drawArc(Rect.fromCircle(center: Offset(0, size.height), radius: size.width * 0.44 + 13),
-        -pi / 2, pi / 2, false, coastLine);
-
-    // 7 边缘暗角（不变）
-    canvas.drawRect(rect, Paint()
-      ..shader = RadialGradient(
-        radius: 1.15,
-        colors: [Colors.transparent, Colors.black.withValues(alpha: 0.26)],
-        stops: const [0.62, 1.0],
+        colors: [AppColors.bgGlow2.withValues(alpha: 0.10), Colors.transparent],
       ).createShader(rect));
   }
 
-  // 罗盘按定稿要求完全不画
+  // 罗盘按定稿要求完全不画  // 罗盘按定稿要求完全不画
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
@@ -367,8 +268,8 @@ class _RoutePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = AppColors.gold.withValues(alpha: 0.30)
-      ..strokeWidth = 1.2
+      ..color = AppColors.gold.withValues(alpha: 0.13)
+      ..strokeWidth = 1.0
       ..style = PaintingStyle.stroke;
 
     for (final c in _curves) {
