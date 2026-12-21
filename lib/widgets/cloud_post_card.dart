@@ -4,6 +4,7 @@ import '../pages/cloud_post_detail_page.dart';
 import '../services/cloud_feed.dart';
 import '../services/cloud_models.dart';
 import '../theme/colors.dart';
+import 'hit_test_area.dart';
 import 'image_viewer.dart';
 import 'mention_text.dart';
 import 'user_avatar.dart';
@@ -17,6 +18,8 @@ import 'user_avatar.dart';
 /// v2.9.8 船长页长按菜单/批量删除：
 /// - [onLongPress] 仅船长页「我的日志」传入（长按 500ms 默认时长唤起菜单）；
 ///   点赞的日志 Tab / 他人主页不传 → 无菜单
+/// - [onTapLike] 非空时红心可点赞（回调由父页持有防连点/乐观/回滚，卡片零状态）；
+///   null 时保持旧行为（红心/💬 点击进详情）。
 /// - 长按排除区：图片网格（保留点图放大预览）、头像、点赞、评论、话题标签
 /// - [selectMode] 批量选择模式：点卡片切换勾选、长按失效，左上角出现勾选框
 /// - 置顶标识 [showPinBadge]：post.isTop 时左上角金色【置顶】标签（本人/访客可见）
@@ -27,6 +30,7 @@ class CloudPostCard extends StatelessWidget {
     this.loader,
     this.isHot = false,
     this.onAvatarTap,
+    this.onTapLike,
     this.onLongPress,
     this.selectMode = false,
     this.checked = false,
@@ -38,6 +42,9 @@ class CloudPostCard extends StatelessWidget {
   final CloudFeedLoader? loader;
   final bool isHot;
   final void Function(CloudAuthor author)? onAvatarTap;
+
+  /// 红心点赞回调（主页列表场景传入；防连点/乐观更新在父页，卡片零状态）
+  final VoidCallback? onTapLike;
 
   /// 长按唤起操作菜单（船长页我的日志专用；500ms 为 GestureDetector 默认时长）
   final VoidCallback? onLongPress;
@@ -190,28 +197,36 @@ class CloudPostCard extends StatelessWidget {
                               child: Text(post.author.displayName, style: const TextStyle(fontSize: 12, color: AppColors.textPrimary)),
                             ),
                           ),
+                          // 红心：onTapLike 非空 = 点赞（热区 ±(8,10)≈44×44 与港口卡片
+                          // 同口径，HitTestArea 布局零影响）；null = 旧行为进详情。
+                          // 外层 GestureDetector 仅吸收长按（不唤起卡片菜单）。
                           GestureDetector(
-                            onTap: openDetail,
                             onLongPress: () {},
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    post.liked ? Icons.favorite : Icons.favorite_border,
-                                    color: post.liked ? AppColors.coral : AppColors.foam,
-                                    size: 14,
-                                  ),
-                                  const SizedBox(width: 2),
-                                  Text(
-                                    '${post.likeCount}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: post.liked ? AppColors.coral : AppColors.textTertiary,
+                            child: HitTestArea(
+                              insets: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                              onTap: onTapLike == null
+                                  ? openDetail
+                                  : () => onTapLike!(),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      post.liked ? Icons.favorite : Icons.favorite_border,
+                                      color: post.liked ? AppColors.coral : AppColors.foam,
+                                      size: 14,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      '${post.likeCount}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: post.liked ? AppColors.coral : AppColors.textTertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),

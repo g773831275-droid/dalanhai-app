@@ -107,8 +107,8 @@ class CloudPost {
   /// v2.9.8：主页日志置顶（仅影响 /api/user/:uid/posts 列表排序，港口流不受影响）
   final bool isTop;
 
-  /// 乐观更新用（如置顶状态即时回显，不等网络刷新）
-  CloudPost copyWith({bool? isTop}) => CloudPost(
+  /// 乐观更新用（置顶即时回显；likeCount/liked 供主页列表点赞乐观切换/对账）
+  CloudPost copyWith({bool? isTop, int? likeCount, bool? liked}) => CloudPost(
         postId: postId,
         type: type,
         content: content,
@@ -117,8 +117,8 @@ class CloudPost {
         coverKeys: coverKeys,
         island: island,
         tags: tags,
-        likeCount: likeCount,
-        liked: liked,
+        likeCount: likeCount ?? this.likeCount,
+        liked: liked ?? this.liked,
         commentCount: commentCount,
         createdAt: createdAt,
         isTop: isTop ?? this.isTop,

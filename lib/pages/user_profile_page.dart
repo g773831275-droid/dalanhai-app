@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/cloud_api.dart';
+import '../services/cloud_feed.dart';
 import '../services/cloud_models.dart';
 import '../services/session_store.dart';
 import '../services/social_state.dart';
@@ -50,16 +53,23 @@ class _UserProfilePageState extends State<UserProfilePage> {
   String? _fatal; // 404（用户不存在/双向拉黑）等整页占位
   CloudSupporterBadge _badge = CloudSupporterBadge.none; // 他人徽章（has 才展示）
 
+  // 卡片点赞：防连点按帖隔离（复用 cloud_api.toggleLike 幂等接口）
+  final Set<int> _likeBusy = <int>{};
+  StreamSubscription<LikeChangedEvent>? _likeSub;
+
   @override
   void initState() {
     super.initState();
     _loadProfile();
     _loadPostsFirst();
     _scrollCtrl.addListener(_onScroll);
+    // 详情页点赞/取消赞 → 本列表按 postId 精确同步（幂等，不重复调接口）
+    _likeSub = kLikeChangedSignal.stream.listen(_onLikeChanged);
   }
 
   @override
   void dispose() {
+    _likeSub?.cancel();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -133,6 +143,60 @@ class _UserProfilePageState extends State<UserProfilePage> {
     } finally {
       _loadingMore = false;
     }
+  }
+
+  // ── 卡片红心点赞（2026-12-21 开通，与港口流/详情页同口径）──
+  //
+  // 乐观切换 → POST /api/post/:id/like（幂等 toggle）→ 服务器值对账；
+  // 失败回滚乐观值；_likeBusy 按帖隔离，同帖在途忽略重复点击。
+  Future<void> _toggleLike(int postId) async {
+    if (_likeBusy.contains(postId)) return;
+    if (!SessionStore.instance.hasToken) {
+      _toast('请先登录后再点亮航标');
+      return;
+    }
+    final i = _posts.indexWhere((p) => p.postId == postId);
+    if (i < 0) return;
+    final before = _posts[i];
+    _likeBusy.add(postId);
+    setState(() {
+      _posts[i] = before.copyWith(
+        likeCount: (before.likeCount + (before.liked ? -1 : 1)).clamp(0, 1 << 31),
+        liked: !before.liked,
+      );
+    });
+    try {
+      final LikeResult r = await _api.toggleLike(postId);
+      if (!mounted) return;
+      setState(() {
+        _posts[i] = _posts[i].copyWith(likeCount: r.likeCount, liked: r.liked); // 对账
+      });
+      // 反向广播（本页点赞 → 港口流/船长页等订阅方同步；详情页已有同款链路）
+      kLikeChangedSignal.add(LikeChangedEvent(postId, r.likeCount, r.liked));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _posts[i] = before; // 回滚乐观值
+      });
+      _toast(e.code == 401 ? '登录已失效，请重新登录' : e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _posts[i] = before; // 回滚乐观值
+      });
+      _toast('网络异常，请稍后再试');
+    } finally {
+      _likeBusy.remove(postId);
+    }
+  }
+
+  /// 详情页等其他入口点赞 → 本列表按 postId 精确同步（幂等，不再调接口）
+  void _onLikeChanged(LikeChangedEvent e) {
+    final i = _posts.indexWhere((p) => p.postId == e.postId);
+    if (i < 0) return;
+    setState(() {
+      _posts[i] = _posts[i].copyWith(likeCount: e.likeCount, liked: e.liked);
+    });
   }
 
   // ── 关注 / 取关（FollowState 全局联动：详情页/主页双向实时同步）──
@@ -547,6 +611,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
           ..._posts.map((post) => CloudPostCard(
                 post: post,
                 onAvatarTap: (author) => _openProfile(author.uid),
+                onTapLike: () => _toggleLike(post.postId),
               )),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),

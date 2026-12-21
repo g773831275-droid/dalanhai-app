@@ -7,6 +7,7 @@ import '../data/data_store_provider.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_feed.dart';
 import '../services/cloud_models.dart';
+import '../services/session_store.dart';
 import '../services/social_state.dart';
 import '../theme/colors.dart';
 import '../widgets/cloud_post_card.dart';
@@ -73,6 +74,10 @@ class _CaptainTabState extends State<CaptainTab> {
   bool _topBusy = false; // 置顶/批量删除请求防抖
   final Set<int> _selectedIds = <int>{}; // 批量模式已勾选 postId
 
+  // ── 卡片红心点赞（2026-12-21 开通，与港口流/详情页同口径）──
+  final Set<int> _likeBusy = <int>{}; // 防连点按帖隔离
+  StreamSubscription<LikeChangedEvent>? _likeSub;
+
   // ── 批量操作栏吸顶（锚点=船长导航栏底部，即本 Tab 视口顶部）──
   // 流内 banner 挂 GlobalKey 用于定位；吸顶时流内 banner 原位保留高度
   // （不可见+不可命中，天然防布局抖动），由视口顶部叠层渲染同款 banner。
@@ -95,6 +100,8 @@ class _CaptainTabState extends State<CaptainTab> {
     // 双击底部「船长」Tab（app.dart 发信号）→ 回顶 + 刷新（与下拉同源拉取）
     kCaptainScrollTopSignal.addListener(_onScrollTopSignal);
     kCaptainRefreshSignal.addListener(_onDoubleTapRefresh);
+    // 详情页/他人主页点赞 → 全局信号 → 双 Tab 列表按 postId 精确本地同步
+    _likeSub = kLikeChangedSignal.stream.listen(_onLikeChanged);
   }
 
   /// 双击船长 Tab 回顶：平滑滚回页面顶部。
@@ -141,6 +148,7 @@ class _CaptainTabState extends State<CaptainTab> {
   @override
   void dispose() {
     _profileDebounce?.cancel();
+    _likeSub?.cancel();
     _boundStore?.removeListener(_onStoreChanged);
     FollowState.instance.removeListener(_onStoreChanged);
     kPostDeletedSignal.removeListener(_onPostDeleted);
@@ -281,6 +289,78 @@ class _CaptainTabState extends State<CaptainTab> {
     if (_scrollCtrl.hasClients) {
       _scrollCtrl.animateTo(0,
           duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+    }
+  }
+
+  // ── 卡片红心点赞（2026-12-21 开通，与港口流/详情页同口径）──
+  //
+  // 乐观切换 → POST /api/post/:id/like（幂等 toggle）→ 服务器值对账；
+  // 失败回滚；双 Tab 都可点赞。「点赞的日志」Tab 取消赞后本地移除该卡
+  // （列表语义 = 我赞过的日志，已取消的留在列表里会误导）。
+  Future<void> _toggleLike(int postId) async {
+    if (_likeBusy.contains(postId)) return;
+    if (!SessionStore.instance.hasToken) {
+      _toast('请先登录后再点亮航标');
+      return;
+    }
+    final list = _currentPosts;
+    final i = list.indexWhere((p) => p.postId == postId);
+    if (i < 0) return;
+    final before = list[i];
+    _likeBusy.add(postId);
+    setState(() {
+      list[i] = before.copyWith(
+        likeCount: (before.likeCount + (before.liked ? -1 : 1)).clamp(0, 1 << 31),
+        liked: !before.liked,
+      );
+    });
+    try {
+      final LikeResult r = await CloudApi.instance.toggleLike(postId);
+      if (!mounted) return;
+      setState(() {
+        list[i] = list[i].copyWith(likeCount: r.likeCount, liked: r.liked); // 对账
+        if (_likedTab && !r.liked) {
+          // 「点赞的日志」Tab 取消赞：对账后本地移除
+          list.removeWhere((p) => p.postId == postId);
+          _likedTotal = (_likedTotal - 1).clamp(0, 1 << 31);
+        }
+      });
+      // 反向广播（本页点赞 → 港口流/他人主页等订阅方同步）
+      kLikeChangedSignal.add(LikeChangedEvent(postId, r.likeCount, r.liked));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        list[i] = before; // 回滚乐观值
+      });
+      _toast(e.code == 401 ? '登录已失效，请重新登录' : e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        list[i] = before; // 回滚乐观值
+      });
+      _toast('网络异常，请稍后再试');
+    } finally {
+      _likeBusy.remove(postId);
+    }
+  }
+
+  /// 详情页/他人主页点赞 → 双 Tab 列表按 postId 精确同步（幂等，不再调接口）。
+  /// 「点赞的日志」Tab 收到取消赞事件时同步移除该卡。
+  void _onLikeChanged(LikeChangedEvent e) {
+    for (final list in <List<CloudPost>>[_myPosts, _likedPosts]) {
+      final i = list.indexWhere((p) => p.postId == e.postId);
+      if (i < 0) continue;
+      final isLikedTabList = identical(list, _likedPosts);
+      if (!mounted) return;
+      setState(() {
+        if (isLikedTabList && !e.liked) {
+          list.removeAt(i);
+          _likedTotal = (_likedTotal - 1).clamp(0, 1 << 31);
+        } else {
+          list[i] = list[i].copyWith(likeCount: e.likeCount, liked: e.liked);
+        }
+      });
+      return;
     }
   }
 
@@ -910,6 +990,7 @@ class _CaptainTabState extends State<CaptainTab> {
             checked: _selectedIds.contains(post.postId),
             onToggleSelect:
                 mine && _batchMode ? () => _toggleSelect(post.postId) : null,
+            onTapLike: () => _toggleLike(post.postId),
           );
         }),
         Padding(

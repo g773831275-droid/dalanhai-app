@@ -170,6 +170,8 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
       setState(() => _post = _copyWith(likeCount: r.likeCount, liked: r.liked));
       // ⚠️ 只同步结果，不再调接口（loader.toggleLike 会二次 toggle 把点赞取消掉）
       widget.loader?.applyLikeResult(_post.postId, likeCount: r.likeCount, liked: r.liked);
+      // 主页列表（他人主页/船长页）同步：广播点赞结果，订阅方本地精确更新
+      kLikeChangedSignal.add(LikeChangedEvent(_post.postId, r.likeCount, r.liked));
     } on ApiException catch (e) {
       _toast(e.code == 401 ? '登录已失效，请重新登录' : e.message);
     } finally {

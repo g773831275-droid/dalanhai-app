@@ -58,9 +58,14 @@ class _PortTabState extends State<PortTab> {
     kPortScrollTopSignal.addListener(_onScrollTopSignal);
     // 底部发布入口（ComposerPage 发帖子主岛 id，''=无岛标签）→ 分类对齐
     _alignSub = kPortFeedAlignSignal.stream.listen(_onFeedAlign);
+    // 详情页/主页点赞 → 全局信号 → 港口流按 postId 精确同步（幂等赋值，
+    // 不重复调接口——与详情页 loader?.applyLikeResult 通道并存互不冲突）
+    _likeSub = kLikeChangedSignal.stream.listen((e) =>
+        _cloud?.applyLikeResult(e.postId, likeCount: e.likeCount, liked: e.liked));
   }
 
   StreamSubscription<String>? _alignSub;
+  StreamSubscription<LikeChangedEvent>? _likeSub;
 
   /// 底部发布入口的分类对齐（v2.9.4）：
   /// 帖子主岛与当前筛选一致 → 不动（刷新后当前列表直接定位新帖）；
@@ -123,6 +128,7 @@ class _PortTabState extends State<PortTab> {
     kPortIslandFilterSignal.removeListener(_onExternalFilter);
     kPortScrollTopSignal.removeListener(_onScrollTopSignal);
     _alignSub?.cancel();
+    _likeSub?.cancel();
     _locateSub?.cancel(); // 页面销毁取消订阅，防内存泄漏
     _feedCtrl.dispose();
     super.dispose();

@@ -29,6 +29,20 @@ final ValueNotifier<int> kCloudFeedRefreshSignal = ValueNotifier<int>(0);
 /// 港口流本地精确移除走 loader.removePostById，船长页等订阅本信号重拉列表）
 final ValueNotifier<int> kPostDeletedSignal = ValueNotifier<int>(0);
 
+/// 点赞变更全局事件（2026-12-21 主页点赞开通）：
+/// 详情页/主页卡片点赞成功（服务器对账后）广播，订阅方按 postId 精确本地
+/// 同步 likeCount/liked（幂等赋值，不重复调接口 —— 接口只在发起方调一次）。
+/// broadcast Stream：每次 add 都是独立事件，同帖连续 toggle 每条都能收到。
+class LikeChangedEvent {
+  const LikeChangedEvent(this.postId, this.likeCount, this.liked);
+  final int postId;
+  final int likeCount;
+  final bool liked;
+}
+
+final StreamController<LikeChangedEvent> kLikeChangedSignal =
+    StreamController<LikeChangedEvent>.broadcast();
+
 /// 评论数变更全局信号（v2.9.7.1 详情页发评论/删评论 value++；
 /// 船长页「我的日志」等独立列表订阅后重拉，保证评论计数与详情页一致）
 final ValueNotifier<int> kCommentCountChangedSignal = ValueNotifier<int>(0);
