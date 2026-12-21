@@ -69,6 +69,11 @@ class CommentSectionState extends State<CommentSection> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _reachedEnd = false;
+  // 2026-12-22 分页风暴修复：页码按服务端回执推进（禁止用 _comments.length 推算——
+  // 末页不满时 length 卡在页边界 → 页码恒算出同一页 → 死循环拉最后一页）。
+  int _nextPage = 1; // 下一页页码；loadFirst 成功后 = 服务端回执 page+1
+  int _consecutiveFailures = 0; // 连续失败计数（退避封顶）
+  static const int _maxConsecutiveFailures = 3;
   final Set<int> _likeBusy = <int>{}; // 评论点赞防抖
   bool _deleting = false;
 
@@ -98,7 +103,9 @@ class CommentSectionState extends State<CommentSection> {
         _comments
           ..clear()
           ..addAll(r.list);
-        _reachedEnd = !r.hasMore;
+        _reachedEnd = !r.hasMore || r.list.isEmpty;
+        _nextPage = r.page + 1; // 按服务端回执推进（r.page=1 → 下一页 2）
+        _consecutiveFailures = 0; // 全量重拉 = 退避状态重置
         _loading = false;
       });
       _prefetchReplies(r.list); // 预热每条一级评论的前 2 条子回复（折叠展示）
@@ -108,21 +115,39 @@ class CommentSectionState extends State<CommentSection> {
     }
   }
 
-  Future<void> loadMore() async {
-    if (_loadingMore || _reachedEnd || _loading) return;
+  /// 触底加载下一页（single-flight：_loadingMore 在途时并发调用直接被拒）。
+  /// 返回本次结果：true = 成功推进 / 确认到底 / guard 拒绝（均不算失败）；
+  /// false = 本次请求失败（403/429/5xx/网络异常/连续失败封顶），
+  /// 自动定位循环（scrollToComment）收到 false 必须立即中止，禁止重发同一页。
+  Future<bool> loadMore() async {
+    if (_loadingMore || _reachedEnd || _loading) return true;
+    // 退避封顶：连续失败达上限后不再自动发请求（loadFirst 全量重拉时重置）
+    if (_consecutiveFailures >= _maxConsecutiveFailures) return false;
     _loadingMore = true;
     try {
       final PagedComments r =
-          await _api.fetchComments(widget.postId, page: (_comments.length / 10).floor() + 1, size: 10);
-      if (!mounted) return;
+          await _api.fetchComments(widget.postId, page: _nextPage, size: 10);
+      if (!mounted) return true;
       setState(() {
         final known = _comments.map((c) => c.commentId).toSet();
         _comments.addAll(r.list.where((c) => !known.contains(c.commentId)));
-        _reachedEnd = !r.hasMore;
+        _reachedEnd = !r.hasMore || r.list.isEmpty; // 空页兜底到底
+        _nextPage = r.page + 1; // 服务端回执页码 +1，与列表长度解耦
+        _consecutiveFailures = 0;
       });
       _prefetchReplies(r.list);
-    } on ApiException {
-      // 静默（下次触底再试）
+      return true;
+    } on ApiException catch (e) {
+      _consecutiveFailures++;
+      // 服务端明确拒绝/故障（风控 403、限频 429、5xx）→ 一次即封顶，
+      // 不给自动循环任何重发同一页的机会（12-21 十连发 403 教训）
+      if (e.code == 403 || e.code == 429 || (e.code >= 500 && e.code < 600)) {
+        _consecutiveFailures = _maxConsecutiveFailures;
+      }
+      return false;
+    } catch (_) {
+      _consecutiveFailures++;
+      return false;
     } finally {
       _loadingMore = false;
       if (mounted) setState(() {});
@@ -232,10 +257,12 @@ class CommentSectionState extends State<CommentSection> {
     }
     for (int i = 0; i < 10 && !_reachedEnd; i++) {
       if (_locateContext(commentId) != null) break;
-      await loadMore();
-      while (_loadingMore) {
-        await Future.delayed(const Duration(milliseconds: 80));
-      }
+      // 2026-12-22 分页风暴修复：loadMore 失败（403/429/5xx/网络/退避封顶）
+      // → 立即中止定位循环，禁止重发同一页（此前 403 静默吞掉后循环继续
+      // → 同一页十连发 403）。目标不存在时由 _reachedEnd 到底自然终止，
+      // 循环次数上界 10 兜底，定位有界。
+      final bool advanced = await loadMore();
+      if (!advanced) break;
     }
     var key = _locateContext(commentId);
     if (key == null && mounted) {

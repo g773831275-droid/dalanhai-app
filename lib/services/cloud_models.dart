@@ -259,11 +259,18 @@ class CloudUserSearchItem {
 }
 
 class PagedComments {
-  const PagedComments({required this.total, required this.page, required this.list});
+  const PagedComments({
+    required this.total,
+    required this.page,
+    required this.size,
+    required this.list,
+  });
 
   factory PagedComments.fromJson(Map<String, dynamic> j) => PagedComments(
         total: (j['total'] as num?)?.toInt() ?? 0,
         page: (j['page'] as num?)?.toInt() ?? 1,
+        // 服务端 pageParams 钳制后的实际页大小（响应回执，非客户端请求值）
+        size: (j['size'] as num?)?.toInt() ?? 10,
         list: ((j['list'] as List<dynamic>?) ?? const [])
             .map((e) => CloudComment.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -271,9 +278,14 @@ class PagedComments {
 
   final int total;
   final int page;
+  final int size;
   final List<CloudComment> list;
 
-  bool get hasMore => list.isNotEmpty && list.length < total;
+  /// 2026-12-22 分页风暴修复：旧的 `list.length < total` 在末页不满页时
+  /// 恒为 true（末页 4 条 < 44）→ 调用方反复拉最后一页永不到底。
+  /// 新口径：满页才可能还有下一页，且翻页进度未越过 total——
+  /// 末页不满立即到底；total 恰好整页时由空页兜底（list.isEmpty → 到底）。
+  bool get hasMore => list.length >= size && (page * size) < total;
 }
 
 /// 点赞切换返回（POST /api/post/:postId/like）
