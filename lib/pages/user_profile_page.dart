@@ -149,6 +149,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
   //
   // 乐观切换 → POST /api/post/:id/like（幂等 toggle）→ 服务器值对账；
   // 失败回滚乐观值；_likeBusy 按帖隔离，同帖在途忽略重复点击。
+  // ⚠️ 在途期间列表可能被下拉刷新整体重拉（_onRefresh clear+addAll 下标全失效）：
+  // 回包/回滚一律按 postId 重新 indexWhere 定位——查不到静默丢弃，
+  // 绝不使用发起时的旧下标回写（防越界/错位写错对象）。
   Future<void> _toggleLike(int postId) async {
     if (_likeBusy.contains(postId)) return;
     if (!SessionStore.instance.hasToken) {
@@ -168,26 +171,37 @@ class _UserProfilePageState extends State<UserProfilePage> {
     try {
       final LikeResult r = await _api.toggleLike(postId);
       if (!mounted) return;
+      final j = _posts.indexWhere((p) => p.postId == postId);
+      if (j < 0) return; // 在途被重拉且原帖已不在新列表：静默丢弃
       setState(() {
-        _posts[i] = _posts[i].copyWith(likeCount: r.likeCount, liked: r.liked); // 对账
+        _posts[j] = _posts[j].copyWith(likeCount: r.likeCount, liked: r.liked); // 对账
       });
       // 反向广播（本页点赞 → 港口流/船长页等订阅方同步；详情页已有同款链路）
       kLikeChangedSignal.add(LikeChangedEvent(postId, r.likeCount, r.liked));
     } on ApiException catch (e) {
       if (!mounted) return;
-      setState(() {
-        _posts[i] = before; // 回滚乐观值
-      });
-      _toast(e.code == 401 ? '登录已失效，请重新登录' : e.message);
+      _rollbackLike(postId, before,
+          toast: e.code == 401 ? '登录已失效，请重新登录' : e.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _posts[i] = before; // 回滚乐观值
-      });
-      _toast('网络异常，请稍后再试');
+      _rollbackLike(postId, before, toast: '网络异常，请稍后再试');
     } finally {
       _likeBusy.remove(postId);
     }
+  }
+
+  /// 失败回滚：按 postId 重查。仅当该帖仍处于乐观态（liked 已翻转且未被
+  /// 重拉覆盖）才恢复原值并 toast；已被重拉为服务端真值则静默不动
+  /// （写旧快照反而会把重拉后的正确状态污染回旧值）。
+  void _rollbackLike(int postId, CloudPost before, {required String toast}) {
+    final j = _posts.indexWhere((p) => p.postId == postId);
+    if (j < 0) return; // 原帖已不在列表：静默
+    final cur = _posts[j];
+    if (cur.liked == before.liked) return; // 非乐观态（已被重拉覆盖）：静默
+    setState(() {
+      _posts[j] = cur.copyWith(likeCount: before.likeCount, liked: before.liked);
+    });
+    _toast(toast);
   }
 
   /// 详情页等其他入口点赞 → 本列表按 postId 精确同步（幂等，不再调接口）

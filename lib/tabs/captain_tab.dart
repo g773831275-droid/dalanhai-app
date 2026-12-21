@@ -297,6 +297,9 @@ class _CaptainTabState extends State<CaptainTab> {
   // 乐观切换 → POST /api/post/:id/like（幂等 toggle）→ 服务器值对账；
   // 失败回滚；双 Tab 都可点赞。「点赞的日志」Tab 取消赞后本地移除该卡
   // （列表语义 = 我赞过的日志，已取消的留在列表里会误导）。
+  // ⚠️ 在途期间列表可能被重拉（_loadPosts clear+addAll 下标全失效）或切 Tab
+  // （_currentPosts 换列表）：回包/回滚一律按 postId 重新 indexWhere 定位——
+  // 查不到静默丢弃，绝不使用发起时的旧下标/旧列表引用回写（防越界/错位）。
   Future<void> _toggleLike(int postId) async {
     if (_likeBusy.contains(postId)) return;
     if (!SessionStore.instance.hasToken) {
@@ -317,31 +320,47 @@ class _CaptainTabState extends State<CaptainTab> {
     try {
       final LikeResult r = await CloudApi.instance.toggleLike(postId);
       if (!mounted) return;
-      setState(() {
-        list[i] = list[i].copyWith(likeCount: r.likeCount, liked: r.liked); // 对账
-        if (_likedTab && !r.liked) {
-          // 「点赞的日志」Tab 取消赞：对账后本地移除
-          list.removeWhere((p) => p.postId == postId);
-          _likedTotal = (_likedTotal - 1).clamp(0, 1 << 31);
-        }
-      });
-      // 反向广播（本页点赞 → 港口流/他人主页等订阅方同步）
+      // 发起时的 list 引用可能已失效（重拉换对象/切 Tab）：写前重查当前列表
+      final posts = _currentPosts;
+      final j = posts.indexWhere((p) => p.postId == postId);
+      if (j >= 0) {
+        setState(() {
+          posts[j] = posts[j].copyWith(likeCount: r.likeCount, liked: r.liked); // 对账
+          if (_likedTab && !r.liked) {
+            // 「点赞的日志」Tab 取消赞：对账后本地移除
+            posts.removeWhere((p) => p.postId == postId);
+            _likedTotal = (_likedTotal - 1).clamp(0, 1 << 31);
+          }
+        });
+      }
+      // 反向广播（本页点赞 → 港口流/他人主页等订阅方同步）；
+      // 本列表找不到也照发——其他页（港口/他人主页）可能还持有该帖
       kLikeChangedSignal.add(LikeChangedEvent(postId, r.likeCount, r.liked));
     } on ApiException catch (e) {
       if (!mounted) return;
-      setState(() {
-        list[i] = before; // 回滚乐观值
-      });
-      _toast(e.code == 401 ? '登录已失效，请重新登录' : e.message);
+      _rollbackLike(postId, before,
+          toast: e.code == 401 ? '登录已失效，请重新登录' : e.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        list[i] = before; // 回滚乐观值
-      });
-      _toast('网络异常，请稍后再试');
+      _rollbackLike(postId, before, toast: '网络异常，请稍后再试');
     } finally {
       _likeBusy.remove(postId);
     }
+  }
+
+  /// 失败回滚：按 postId 在当前列表重查。仅当该帖仍处于乐观态（liked 已翻转
+  /// 且未被重拉覆盖）才恢复原值并 toast；已被重拉为服务端真值则静默不动
+  /// （写旧快照反而会把重拉后的正确状态污染回旧值）。
+  void _rollbackLike(int postId, CloudPost before, {required String toast}) {
+    final posts = _currentPosts;
+    final j = posts.indexWhere((p) => p.postId == postId);
+    if (j < 0) return; // 原帖已不在当前列表：静默
+    final cur = posts[j];
+    if (cur.liked == before.liked) return; // 非乐观态（已被重拉覆盖）：静默
+    setState(() {
+      posts[j] = cur.copyWith(likeCount: before.likeCount, liked: before.liked);
+    });
+    _toast(toast);
   }
 
   /// 详情页/他人主页点赞 → 双 Tab 列表按 postId 精确同步（幂等，不再调接口）。
