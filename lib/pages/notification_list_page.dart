@@ -253,6 +253,14 @@ class _NotificationListPageState extends State<NotificationListPage> {
         if (e.code == 404) {
           if (mounted) {
             setState(() => _busy = false);
+            // 确认不可访问 = 提示成立 → 完成已读闭环（2026-12-22 修复：
+            // 此前提前 return 绕过 _markRead，红点恒亮）。
+            // 复用正常路径同款接口/缓存/onChanged；_markRead 失败吞错且
+            // 不写本地（服务端未读=本地未读，无假消红点）。
+            final unreadIds =
+                g.actors.where((n) => !n.read).map((n) => n.id).toList();
+            await _markRead(unreadIds); // 空未读集合内部直接 return（幂等）
+            if (!mounted) return;
             showAlertToast(context, '该评论已删除');
           }
           return;
