@@ -56,7 +56,7 @@ Map<String, dynamic> _comment(int id, {int replyCount = 0}) => {
 class _Mock {
   int total = 44; // post/195 一级评论总数（生产实查口径）
   final Map<String, int> pageHits = <String, int>{}; // 'page=N' → 请求次数
-  final Set<int> fail403Pages = <int>{}; // 注入 403 的页码
+  final Map<int, int> failPages = <int, int>{}; // page → 注入的失败状态码（403/429/5xx）
   final Map<int, int> dupInjection = <int, int>{}; // page → 注入的重复 commentId
 
   /// 该 mock 的累计请求总数
@@ -74,8 +74,8 @@ class _Mock {
     if (path.endsWith('/comments') && path.startsWith('/api/post/195/')) {
       final page = int.tryParse(req.url.queryParameters['page'] ?? '') ?? 1;
       mock.pageHits['page=$page'] = (mock.pageHits['page=$page'] ?? 0) + 1;
-      if (mock.fail403Pages.contains(page)) {
-        return _err(403, '请求过于频繁，请稍后再试');
+      if (mock.failPages.containsKey(page)) {
+        return _err(mock.failPages[page]!, '请求过于频繁，请稍后再试');
       }
       const size = 10;
       final start = (page - 1) * size;
@@ -179,7 +179,7 @@ void main() {
   testWidgets('C. 403 注入：同一页不连发 + 退避封顶后触底不再请求',
       (tester) async {
     final (:api, :mock) = _harness();
-    mock.fail403Pages.add(2); // page2 起风控（12-21 uid23 场景）
+    mock.failPages[2] = 403; // page2 起风控（12-21 uid23 场景）
     final state = await _pumpSection(tester, initialCommentId: 99999);
 
     expect(mock.pageHits['page=2'], 1,
@@ -192,6 +192,49 @@ void main() {
     final hitsBefore = mock.requests;
     expect(await state.loadMore(), isFalse, reason: '封顶后触底返回失败');
     expect(mock.requests, hitsBefore, reason: '封顶后不再发任何请求');
+  });
+
+  /// 403/429/5xx 三种失败码行为一致（验收项 3 全覆盖）：同页恰一次、
+  /// 定位中止、封顶后零请求。
+  Future<void> expectFailCodeBehavior(
+    WidgetTester tester,
+    int statusCode,
+  ) async {
+    final (:api, :mock) = _harness();
+    mock.failPages[2] = statusCode;
+    final state = await _pumpSection(tester, initialCommentId: 99999);
+    expect(mock.pageHits['page=2'], 1,
+        reason: '$statusCode 后立即中止定位循环');
+    expect(mock.pageHits.containsKey('page=3'), isFalse);
+    final hitsBefore = mock.requests;
+    expect(await state.loadMore(), isFalse);
+    expect(mock.requests, hitsBefore, reason: '$statusCode 封顶后零请求');
+  }
+
+  testWidgets('E. 429 注入：同页不连发 + 封顶零请求', (tester) async {
+    await expectFailCodeBehavior(tester, 429);
+  });
+
+  testWidgets('F. 5xx 注入：同页不连发 + 封顶零请求', (tester) async {
+    await expectFailCodeBehavior(tester, 500);
+  });
+
+  testWidgets('G. single-flight：并发 loadMore 三连发仅一次网络请求',
+      (tester) async {
+    final (:api, :mock) = _harness();
+    final state = await _pumpSection(tester);
+
+    // 同一事件循环内同步发起三次（不逐个 await）——single-flight 合并为一次
+    final f1 = state.loadMore();
+    final f2 = state.loadMore();
+    final f3 = state.loadMore();
+    final results = await Future.wait([f1, f2, f3]);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(mock.pageHits['page=2'], 1,
+        reason: 'single-flight：三连发合并为一次 page=2 请求');
+    expect(results, everyElement(isTrue),
+        reason: 'guard 拒绝不算失败（全部返回 true）');
   });
 
   testWidgets('D. 回归：正常翻页 + 服务端重复 id 注入不影响翻页 + 重复进入重拉',
