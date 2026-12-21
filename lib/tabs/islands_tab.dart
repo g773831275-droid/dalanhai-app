@@ -39,6 +39,11 @@ class _IslandsTabState extends State<IslandsTab> {
   @override
   Widget build(BuildContext context) {
     final store = DataStoreProvider.of(context);
+    // 2026-12-21 贴底栏修复（v2.0.7）：extendBody:true 下 Scaffold 给 body 的
+    // padding.bottom = 底栏实高（含 viewPadding.bottom，见 test/bottom_bar_geometry_test.dart
+    // 四档 inset 实测）→ 底栏实高 + 18dp 让「申请按钮底边→底栏顶边」全机型恒 18dp，
+    // 不再写死 112（旧值假设 inset≤18，iPhone17PM(inset34) 重叠 16dp / 三键导航(48) 重叠 30dp）
+    final double bottomBarHeight = MediaQuery.paddingOf(context).bottom;
 
     return Column(
       children: [
@@ -50,7 +55,7 @@ class _IslandsTabState extends State<IslandsTab> {
         const _SectionTitle('你的岛屿 · Your Islands'),
         Expanded(child: _ChartArea(store: store)),
         // 开辟新航线（申请岛主）——Column 固定槽位，与海图区结构隔离，永不被遮挡
-        // shell 为 extendBody:true → 底部让位 96+16=112（2026-12-21 申请入口同步上移 16dp）
+        // shell 为 extendBody:true → body 底部 padding 已含底栏实高 + 安全区（单次叠加）
         // 槽区连续背景（A+ 衔接修正）：起点咬住海图底缘 #0F2C50 → 终点 #0C2440（导航毛玻璃透出），
         // 全程单调缓降无硬线，不落回 shell #040F1D
         Container(
@@ -62,7 +67,7 @@ class _IslandsTabState extends State<IslandsTab> {
             ),
           ),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 112),
+            padding: EdgeInsets.fromLTRB(20, 0, 20, bottomBarHeight + 18),
             child: _CreateButton(onTap: () => _showCreateToast(context)),
           ),
         ),
