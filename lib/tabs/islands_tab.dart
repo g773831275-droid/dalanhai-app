@@ -1,4 +1,4 @@
-import 'dart:math' show pi;
+import 'dart:math' show min, pi;
 
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
@@ -235,12 +235,30 @@ class _ChartArea extends StatelessWidget {
 
 // ── 代码绘制底图（静态：深海渐变 + 经纬网 + 罗盘 + 暗角） ─
 
+/// 海图设计变换（2026-12-21 方案 B，v2.0.7）：
+/// 与 :154 FittedBox(BoxFit.scaleDown) 完全相同的确定性公式——
+/// s = min(1, boxW/393, boxH/441)，居中偏移 ox/oy。
+/// _ChartBasePainter 的结构装饰（经纬网/同心圆）用同一变换锁 393×441 画布系，
+/// 与节点/航线/大陆共用坐标基准；单测 chart_geometry_probe_test 断言两处一致。
+({double s, Offset offset}) chartDesignTransform(Size box) {
+  const Size design = Size(393, 441);
+  final double s = min(1.0, min(box.width / design.width, box.height / design.height));
+  return (
+    s: s,
+    offset: Offset((box.width - design.width * s) / 2, (box.height - design.height * s) / 2),
+  );
+}
+
 class _ChartBasePainter extends CustomPainter {
   const _ChartBasePainter();
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
+    final ({double s, Offset offset}) t = chartDesignTransform(size);
+    final double s = t.s;
+    final double ox = t.offset.dx;
+    final double oy = t.offset.dy;
 
     // 1 基底：方案 B 提亮（顶部衔接公告栏暗底 → 中部纯蓝 #0F3057 → 底部微暗保持蓝相）
     canvas.drawRect(rect, Paint()
@@ -305,22 +323,26 @@ class _ChartBasePainter extends CustomPainter {
     // （landBL 同上，已删除）
 
     // 5 经纬网（改暖金极低对比，向图2 靠拢）+ 古海图同心大圆环两道
+    // 2026-12-21 方案 B：网格相位锁画布原点（x≡ox mod 52s），向 box 全域延展覆盖；
+    // 密度 52s、透明度/线宽不变。同心圆圆心锁画布 (196.5,202.9)、半径 0.46×393s/0.34×393s，
+    // 与灯塔锚点（dx=196.5）保持同轴——跨机型对位一致（修复前锚 box 原点/0.46h/0.46w 随 box 漂移）。
     final grid = Paint()
       ..color = AppColors.gold.withValues(alpha: 0.032)
       ..strokeWidth = 1;
-    const step = 52.0;
-    for (double x = step; x < size.width; x += step) {
+    final double gridStep = 52.0 * s;
+    for (double x = ox % gridStep; x < size.width; x += gridStep) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
     }
-    for (double y = step; y < size.height; y += step) {
+    for (double y = oy % gridStep; y < size.height; y += gridStep) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
     final ring = Paint()
       ..color = AppColors.gold.withValues(alpha: 0.045)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
-    canvas.drawCircle(Offset(size.width / 2, size.height * 0.46), size.width * 0.46, ring);
-    canvas.drawCircle(Offset(size.width / 2, size.height * 0.46), size.width * 0.34,
+    final Offset ringCenter = Offset(ox + 196.5 * s, oy + 202.9 * s);
+    canvas.drawCircle(ringCenter, 180.8 * s, ring);
+    canvas.drawCircle(ringCenter, 133.6 * s,
         ring..color = AppColors.gold.withValues(alpha: 0.035));
 
     // 6 暗海岸带：四周内阴影 + 右上/左下海岸弧（暗金描边，低对比）
@@ -341,15 +363,16 @@ class _ChartBasePainter extends CustomPainter {
       ..color = const Color(0xFF8B794A).withValues(alpha: 0.16)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
-    // 右上角海岸弧
-    final trOuter = Rect.fromCircle(center: Offset(size.width, 0), radius: size.width * 0.52);
+    // 右上角海岸弧（2026-12-21 方案 B：锚 box 角不变防角落缺口，半径锁设计值×s
+    // 修复前 r=0.52/0.44×boxW 随机宽漂移——iPhone 228.8 vs Pixel7 213.9 观感断裂）
+    final trOuter = Rect.fromCircle(center: Offset(size.width, 0), radius: 204.3 * s);
     canvas.drawArc(trOuter, pi / 2, pi / 2, false, coastBand);
-    canvas.drawArc(Rect.fromCircle(center: Offset(size.width, 0), radius: size.width * 0.52 + 13),
+    canvas.drawArc(Rect.fromCircle(center: Offset(size.width, 0), radius: 204.3 * s + 13),
         pi / 2, pi / 2, false, coastLine);
     // 左下角海岸弧
-    final blOuter = Rect.fromCircle(center: Offset(0, size.height), radius: size.width * 0.44);
+    final blOuter = Rect.fromCircle(center: Offset(0, size.height), radius: 172.9 * s);
     canvas.drawArc(blOuter, -pi / 2, pi / 2, false, coastBand);
-    canvas.drawArc(Rect.fromCircle(center: Offset(0, size.height), radius: size.width * 0.44 + 13),
+    canvas.drawArc(Rect.fromCircle(center: Offset(0, size.height), radius: 172.9 * s + 13),
         -pi / 2, pi / 2, false, coastLine);
 
     // 7 边缘暗角（A+ 衔接修正：0.18 → 0.10 起步，避免底缘被压出亮暗台阶）
