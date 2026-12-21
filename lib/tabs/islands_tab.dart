@@ -291,15 +291,13 @@ class _ChartBasePainter extends CustomPainter {
       ..quadraticBezierTo(size.width * 0.96, size.height * 0.21, size.width * 0.87, size.height * 0.19)
       ..quadraticBezierTo(size.width * 0.77, size.height * 0.17, size.width * 0.70, size.height * 0.09)
       ..close();
-    canvas.drawPath(landTR, landFill);
-    canvas.drawPath(landTR, landEdge);
+    // landTR/landBL 大陆剪影已删除（2026-12-21 用户定稿：0.16 透明度只产生干扰浅形状，不承担图2大陆体量语义）
     final landBL = Path()
       ..moveTo(0, size.height * 0.88)
       ..quadraticBezierTo(size.width * 0.10, size.height * 0.90, size.width * 0.20, size.height * 0.97)
       ..quadraticBezierTo(size.width * 0.12, size.height * 0.998, 0, size.height * 0.998)
       ..close();
-    canvas.drawPath(landBL, landFill);
-    canvas.drawPath(landBL, landEdge);
+    // （landBL 同上，已删除）
 
     // 5 经纬网（改暖金极低对比，向图2 靠拢）+ 古海图同心大圆环两道
     final grid = Paint()
