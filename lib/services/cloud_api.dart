@@ -137,6 +137,14 @@ class CloudApi {
   /// 回调解耦保证本文件零 Flutter 插件依赖（dart run 冒烟脚本可直接跑）。
   static Future<void> Function(String token, String refreshToken)? onAuthenticated;
 
+  /// 当前 refreshToken 提供者（SessionStore.restore() 注入）：
+  /// 401 静默刷新时读取；返回 null/空串 = 无可续期凭据 → 直接抛原 401。
+  static Future<String?> Function()? refreshTokenProvider;
+
+  /// single-flight 刷新锁：并发 401 共享同一次刷新 Future。
+  /// 轮换制下并发各自刷新会互相吊销对方刚换发的会话（互踢），必须去重。
+  Future<bool>? _refreshInFlight;
+
   /// 生产：香港节点（HTTP 调试期）；上 HTTPS 后替换为域名
   String? baseUrl;
 
@@ -176,7 +184,80 @@ class CloudApi {
   }
 
   // ── 统一请求 ────────────────────────────────────────────
+  /// 鉴权豁免端点：自身 401 是业务语义（「验证码错误」「账号或密码错误」等），
+  /// 禁止触发刷新重放 —— 否则会吞掉业务提示，还可能拿旧凭据重放登录请求。
+  static bool _isAuthExemptPath(String path) {
+    const List<String> prefixes = <String>[
+      '/api/login', // 含 /api/login /api/login/sms
+      '/api/register',
+      '/api/refresh',
+      '/api/email/login',
+      '/api/sms/code',
+      '/api/email/code',
+      '/api/reset-password',
+    ];
+    return prefixes.any(path.startsWith);
+  }
+
+  /// 统一请求入口：401 时静默刷新（single-flight）并重放原请求一次。
+  ///
+  /// 刷新语义边界（2026-12-21 登录长期保持改造）：
+  /// - 刷新因网络错误/超时/5xx 失败 → 向上抛网络类异常（UI 只对 code==401
+  ///   登出 → 弱网不误踢）；
+  /// - 刷新明确 401（会话吊销/过期/封禁/注销/凭据重放）→ 原 401 继续抛出；
+  /// - 登录类豁免端点 401 → 原样抛业务 msg，不刷新。
   Future<dynamic> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+  }) async {
+    try {
+      return await _send(method, path, query: query, body: body);
+    } on ApiException catch (e) {
+      if (e.code != 401 || _isAuthExemptPath(path)) rethrow;
+      final bool refreshed = await _refreshTokensOnce();
+      if (!refreshed) rethrow;
+      // 重放一次（新 token 已生效；仍 401 则原样抛，不再二次刷新防循环）
+      return _send(method, path, query: query, body: body);
+    }
+  }
+
+  /// 401 静默刷新：并发共享同一次刷新（single-flight）。
+  /// 返回 true = 新 token 对已签发并生效；false = 会话不可续期；
+  /// 网络类错误直接向上抛（不算认证失败，防误登出）。
+  Future<bool> _refreshTokensOnce() {
+    return _refreshInFlight ??=
+        _doRefresh().whenComplete(() => _refreshInFlight = null);
+  }
+
+  Future<bool> _doRefresh() async {
+    final provider = refreshTokenProvider;
+    final String? rt = provider == null ? null : await provider();
+    if (rt == null || rt.isEmpty) return false;
+    try {
+      // 直接走 _send（不经 _request 重试层）——刷新自身 401 不得再触发刷新
+      final data = await _send('POST', '/api/refresh',
+              body: <String, dynamic>{'refreshToken': rt})
+          as Map<String, dynamic>;
+      final String newToken = (data['token'] as String?) ?? '';
+      final String newRefresh = (data['refreshToken'] as String?) ?? '';
+      if (newToken.isEmpty || newRefresh.isEmpty) return false;
+      final cb = onAuthenticated;
+      if (cb != null) {
+        await cb(newToken, newRefresh); // SessionStore 持久化 + configure 即时生效
+      } else {
+        token = newToken; // 冒烟脚本等无 SessionStore 场景兜底
+      }
+      return true;
+    } on ApiException catch (e) {
+      if (e.code == 401) return false; // 会话真死：吊销/过期/封禁/注销/重放
+      rethrow; // 网络不可用/超时/429/5xx：不算认证失败
+    }
+  }
+
+  /// 原始请求通道（不含刷新重试）：HTTP 通道 + 统一响应解析。
+  Future<dynamic> _send(
     String method,
     String path, {
     Map<String, String>? query,
@@ -703,12 +784,15 @@ class CloudApi {
   /// 短信验证码登录（POST /api/login/sms）。
   /// 成功后经 [onAuthenticated] 回调落 SessionStore（持久化 + token 即时生效），
   /// 返回云端船长档案供 UI 写入本地登录态。
+  /// 2026-12-21：后端 Flash 契约已补 refreshToken（2h/90d），读取并落盘 ——
+  /// 此前恒传 '' 导致验证码登录用户无续期凭据（7 天被踢根因之一）。
   Future<CloudCaptain> loginBySms(String phone, String code) async {
     final data = await _request('POST', '/api/login/sms',
         body: <String, dynamic>{'phone': phone, 'code': code}) as Map<String, dynamic>;
     final token = (data['token'] as String?) ?? '';
+    final refreshToken = (data['refreshToken'] as String?) ?? '';
     final captain = CloudCaptain.fromJson((data['captain'] as Map<String, dynamic>?) ?? const {});
-    await onAuthenticated?.call(token, ''); // Flash 后端本轮无 refreshToken
+    await onAuthenticated?.call(token, refreshToken);
     return captain;
   }
 
@@ -1001,13 +1085,14 @@ class CloudApi {
   }
 
   /// 邮箱验证码登录（POST /api/email/login）。
-  /// 出参与短信登录完全一致；token 自动落 SessionStore，返回云端船长档案。
+  /// 出参与短信登录完全一致（含 refreshToken）；token 自动落 SessionStore。
   Future<CloudCaptain> loginByEmail(String email, String code) async {
     final data = await _request('POST', '/api/email/login',
         body: <String, dynamic>{'email': email, 'code': code}) as Map<String, dynamic>;
     final token = (data['token'] as String?) ?? '';
+    final refreshToken = (data['refreshToken'] as String?) ?? '';
     final captain = CloudCaptain.fromJson((data['captain'] as Map<String, dynamic>?) ?? const {});
-    await onAuthenticated?.call(token, '');
+    await onAuthenticated?.call(token, refreshToken);
     return captain;
   }
 

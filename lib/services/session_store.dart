@@ -48,6 +48,8 @@ class SessionStore {
   /// 域名恒为 [defaultBaseUrl]（线上唯一），并清除历史持久化的旧 baseUrl
   /// 残留（调试期可能写入过本地地址）。无 token 时同样预配置（游客可拉公开列表）。
   /// 同时接管 CloudApi.onAuthenticated 回调：登录成功自动持久化 + 即时生效。
+  /// 2026-12-21 登录长期保持：注入 refreshTokenProvider 供 CloudApi 401
+  /// 静默刷新读取（闭包读实例字段，saveSession/clear 后取值自动跟随）。
   Future<void> restore() async {
     final sp = await SharedPreferences.getInstance();
     final token = sp.getString(_kToken);
@@ -57,14 +59,17 @@ class SessionStore {
     CloudApi.instance.configure(baseUrl: defaultBaseUrl, token: token);
     CloudApi.onAuthenticated = (String token, String rt) =>
         saveSession(token, refreshToken: rt);
+    CloudApi.refreshTokenProvider = () async => refreshToken;
   }
 
   /// 登录/注册/续期成功后调用（覆盖写入并即时生效）。
   /// [baseUrl] 参数仅为兼容旧调用签名保留，实际恒用 [defaultBaseUrl]。
+  /// ⚠️ 空串/null 不覆盖已存 refreshToken（2026-12-21 修复：此前短信登录
+  /// 传 '' 会把持久化 refreshToken 覆写成空串，7 天后无凭据续期被踢）。
   Future<void> saveSession(String token, {String? refreshToken, String? baseUrl}) async {
     final sp = await SharedPreferences.getInstance();
     await sp.setString(_kToken, token);
-    if (refreshToken != null) {
+    if (refreshToken != null && refreshToken.isNotEmpty) {
       await sp.setString(_kRefresh, refreshToken);
       this.refreshToken = refreshToken;
     }
