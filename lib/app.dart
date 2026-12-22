@@ -408,6 +408,25 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
                         : _tabIndex == 3
                             ? () => kCaptainScrollTopSignal.value++
                             : null,
+                    // 港口页差异化（搜索 v1 前置改造）：关装饰罗盘 + 右上搜索图标
+                    //（44×44 热区）；其他 Tab 不传 = 罗盘照旧、无右侧功能位。
+                    // onTap 待 feat(search-ui) 全屏搜索页落地后接入，当前为占位 no-op
+                    showCompass: _tabIndex != 1,
+                    trailing: _tabIndex == 1
+                        ? SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {}, // TODO(search-ui): push 全屏搜索页
+                              child: const Icon(
+                                Icons.search,
+                                size: 24,
+                                color: AppColors.gold,
+                              ),
+                            ),
+                          )
+                        : null,
                   ),
                   // Tab 内容
                   Expanded(
@@ -534,7 +553,22 @@ class _TopBar extends StatelessWidget {
   /// null（岛屿/闹市）→ 不挂手势，区域原样不可点。
   final VoidCallback? onTitleTap;
 
-  const _TopBar({required this.title, required this.subtitle, this.onTitleTap});
+  /// 右上罗盘装饰开关（默认 true）—— 港口页传 false 下线装饰罗盘，为搜索图标让位；
+  /// 其他 Tab 不传 = 现状不变
+  final bool showCompass;
+
+  /// 右侧功能位（44×44 热区，右缘对齐容器 16dp padding）—— 港口页传搜索图标，
+  /// 其他 Tab 传 null = 现状不变。罗盘为 opacity 0.10 水印层不占布局，
+  /// 两者重叠时图标在上层（Stack 子项 z 序）；行高固定 44，44×44 恰好占满不撑高
+  final Widget? trailing;
+
+  const _TopBar({
+    required this.title,
+    required this.subtitle,
+    this.onTitleTap,
+    this.showCompass = true,
+    this.trailing,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -557,18 +591,20 @@ class _TopBar extends StatelessWidget {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            // 罗盘装饰（右上角，opacity 0.10）— 70x70 不溢出
-            Positioned(
-              right: -20,
-              top: -8,
-              child: Opacity(
-                opacity: 0.10,
-                child: CustomPaint(
-                  size: const Size(70, 70),
-                  painter: _CompassPainter(),
+            // 罗盘装饰（右上角，opacity 0.10）— 70x70 不溢出；
+            // showCompass=false 不渲染（港口页为搜索图标让位）
+            if (showCompass)
+              Positioned(
+                right: -20,
+                top: -8,
+                child: Opacity(
+                  opacity: 0.10,
+                  child: CustomPaint(
+                    size: const Size(70, 70),
+                    painter: _CompassPainter(),
+                  ),
                 ),
               ),
-            ),
             // 标题 + 副标题：H5 默认左对齐（详情页才居中）
             // 点击标题区域 → 回顶（GestureDetector 只包标题列，不覆盖罗盘等
             // 其他区域；该区域原本无任何手势，零功能覆盖）
@@ -612,6 +648,15 @@ class _TopBar extends StatelessWidget {
                 ),
               ),
             ),
+            // 右侧功能位：44×44 热区（内容行高 44 恰好占满）；null = 不渲染
+            if (trailing != null)
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: 44,
+                child: Center(child: trailing!),
+              ),
           ],
         ),
       ),
