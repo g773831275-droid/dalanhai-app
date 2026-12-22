@@ -419,9 +419,15 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
                             height: 44,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                      builder: (_) => const SearchPage())),
+                              // 主壳不在 Navigator 子树内：必须走全局 navigatorKey
+                              // （同 L266 未登录点船长 Tab 的 AuthPage 跳转方式）
+                              onTap: () {
+                                final BuildContext navCtx =
+                                    appNavigatorKey.currentContext ?? context;
+                                if (!navCtx.mounted) return;
+                                Navigator.of(navCtx).push(MaterialPageRoute(
+                                    builder: (_) => const SearchPage()));
+                              },
                               child: const Icon(
                                 Icons.search,
                                 size: 24,
