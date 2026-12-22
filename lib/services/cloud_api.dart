@@ -744,6 +744,35 @@ class CloudApi {
         .toList();
   }
 
+  /// 船员搜索（GET /api/crew/search，搜索 v1 专用端点）：
+  /// 相关度排序（完全相等>前缀>包含 → 最近 pass 日志 → 注册 → uid）在服务端；
+  /// includeFounder=true 仅搜索页显式传（@选择器走 [searchUsers]，口径隔离）
+  Future<PagedCrew> searchCrew(String query,
+      {bool includeFounder = true, int page = 1, int size = 20}) async {
+    final data = await _request('GET', '/api/crew/search',
+        query: <String, String>{
+          'q': query.trim(),
+          if (includeFounder) 'include_founder': '1',
+          'page': '$page',
+          'size': '$size',
+        }) as Map<String, dynamic>;
+    return PagedCrew.fromJson(data);
+  }
+
+  /// 日志关键词搜索（GET /api/post/search，搜索 v1）：
+  /// 服务端排序（整条相等 3 > 全词命中 2 > 至少一词 1 → created_at DESC → id ASC）；
+  /// 回执与 feed 同构（postToFeedJSON），直接复用 [PagedPosts] 解析
+  Future<PagedPosts> searchPosts(String query,
+      {int page = 1, int size = 20}) async {
+    final data = await _request('GET', '/api/post/search',
+        query: <String, String>{
+          'q': query.trim(),
+          'page': '$page',
+          'size': '$size',
+        }) as Map<String, dynamic>;
+    return PagedPosts.fromJson(data);
+  }
+
   /// 裸 key 签名（POST /api/media/sign 的 keys 参数，≤10 个/批）——
   /// 头像等非帖子绑定资源的渲染专用（coverKey 走 [signMedia]）。
   /// 返回 key → SignedKeyMedia；invalid（非法 key）不在返回里。

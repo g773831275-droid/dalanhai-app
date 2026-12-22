@@ -258,6 +258,52 @@ class CloudUserSearchItem {
   String get displayName => nickname.isNotEmpty ? nickname : '船长$userId';
 }
 
+/// 船员搜索结果（GET /api/crew/search，搜索 v1）：回执只含 userId/nickname/avatar，
+/// v1 不下发 Lv/粉丝数；visible= nickname 非空（服务端已排除 NULL 昵称，防御兜底）
+class CloudCrewItem {
+  const CloudCrewItem({
+    required this.userId,
+    required this.nickname,
+    this.avatar,
+  });
+
+  factory CloudCrewItem.fromJson(Map<String, dynamic> j) => CloudCrewItem(
+        userId: (j['userId'] as num).toInt(),
+        nickname: (j['nickname'] as String?) ?? '',
+        avatar: j['avatar'] as String?,
+      );
+
+  final int userId;
+  final String nickname;
+  final String? avatar;
+
+  String get displayName => nickname.isNotEmpty ? nickname : '船长$userId';
+}
+
+/// 船员搜索分页（结构与 PagedPosts 同口径：total/page/size/list，服务端回执）
+class PagedCrew {
+  const PagedCrew({
+    required this.total,
+    required this.page,
+    required this.size,
+    required this.list,
+  });
+
+  factory PagedCrew.fromJson(Map<String, dynamic> j) => PagedCrew(
+        total: (j['total'] as num?)?.toInt() ?? 0,
+        page: (j['page'] as num?)?.toInt() ?? 1,
+        size: (j['size'] as num?)?.toInt() ?? 10,
+        list: ((j['list'] as List<dynamic>?) ?? const [])
+            .map((e) => CloudCrewItem.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+
+  final int total;
+  final int page;
+  final int size;
+  final List<CloudCrewItem> list;
+}
+
 class PagedComments {
   const PagedComments({
     required this.total,

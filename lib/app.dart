@@ -16,6 +16,7 @@ import 'tabs/bazaar_tab.dart';
 import 'tabs/captain_tab.dart';
 import 'pages/composer_page.dart';
 import 'pages/auth_page.dart';
+import 'pages/search_page.dart';
 import 'services/cloud_feed.dart'
     show kPortScrollTopSignal, kCloudFeedRefreshSignal, kCaptainScrollTopSignal, kCaptainRefreshSignal;
 
@@ -418,7 +419,9 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
                             height: 44,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: () {}, // TODO(search-ui): push 全屏搜索页
+                              onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const SearchPage())),
                               child: const Icon(
                                 Icons.search,
                                 size: 24,
