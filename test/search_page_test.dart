@@ -168,6 +168,39 @@ void main() {
     expect(find.text('张三'), findsWidgets);
   });
 
+  testWidgets('点空白收键盘：输入框失焦，且 chip 点击行为不受影响', (tester) async {
+    await _pumpPage(tester);
+    final node = tester.widget<TextField>(find.byType(TextField)).focusNode;
+    expect(node?.hasFocus ?? false, isTrue); // autofocus 已聚焦
+    await tester.tapAt(const Offset(200, 500)); // 初始态空白区
+    await tester.pump();
+    expect(node?.hasFocus ?? false, isFalse); // 空白点击收键盘
+    // chip 点击行为不变：点「航海日记」精选词 → 发起普通搜索且不写入历史
+    await tester.tap(find.text('航海日记'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(_crewCalls, 1);
+    expect(_postCalls, 1);
+    final sp = await SharedPreferences.getInstance();
+    expect(sp.getString('dalanhai_search_history'), isNull,
+        reason: '精选词点击=普通搜索，不得写入历史');
+  });
+
+  testWidgets('键盘 search 动作提交后收键盘', (tester) async {
+    await _pumpPage(tester);
+    final node = tester.widget<TextField>(find.byType(TextField)).focusNode;
+    await tester.enterText(find.byType(TextField), '张三');
+    expect(node?.hasFocus ?? false, isTrue);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(node?.hasFocus ?? false, isFalse); // 提交后收键盘
+    expect(_crewCalls, 1); // 主动提交已发出
+    final sp = await SharedPreferences.getInstance();
+    expect(sp.getString('dalanhai_search_history'), isNotNull,
+        reason: '键盘 search=用户主动提交，写入历史');
+  });
+
   testWidgets('清空输入回到初始态', (tester) async {
     await _pumpPage(tester);
     await tester.enterText(find.byType(TextField), '张三');

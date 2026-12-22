@@ -108,6 +108,7 @@ class _SearchPageState extends State<SearchPage> {
 
   /// 主动提交（键盘 search 动作 / 历史·精选词点击）→ 写入历史
   Future<void> _submitFromUser(String q) async {
+    _debounce?.cancel(); // 主动提交优先：取消挂起的防抖自动搜，防同词双发
     final next = await SearchHistory.record(q);
     if (mounted) setState(() => _history = next);
     _submit(q, record: true);
@@ -139,6 +140,8 @@ class _SearchPageState extends State<SearchPage> {
       _resetToInitial();
       return;
     }
+    // 触发搜索即收键盘（键盘 search 动作/防抖自动搜均走本入口）
+    FocusManager.instance.primaryFocus?.unfocus();
     if (_inFlightQuery == q) return; // single-flight
     final int mySeq = ++_seq;
     _inFlightQuery = q;
@@ -290,6 +293,9 @@ class _SearchPageState extends State<SearchPage> {
               textInputAction: TextInputAction.search,
               onSubmitted: (v) => _submitFromUser(v),
               onChanged: _onChanged,
+              // 点击输入框以外区域收键盘（不拦截子级手势）
+              onTapOutside: (_) =>
+                  FocusManager.instance.primaryFocus?.unfocus(),
               style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
               cursorColor: AppColors.textSecondary,
               decoration: InputDecoration(
@@ -468,7 +474,8 @@ class _SearchPageState extends State<SearchPage> {
     return GestureDetector(
       onTap: () {
         _ctrl.text = word;
-        _submitFromUser(word);
+        // 精选词点击 = 普通搜索，不写入历史（用户冻结口径；历史只记主动提交）
+        _submit(word, record: false);
       },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -483,7 +490,11 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _buildResults() {
-    return Column(
+    // 空白点击收键盘：translucent 不拦截子级手势（返回/清除/chips/横滑/卡片不受影响）
+    return GestureDetector(
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      behavior: HitTestBehavior.translucent,
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         if (_crew.isNotEmpty) ...<Widget>[
@@ -497,6 +508,7 @@ class _SearchPageState extends State<SearchPage> {
             child: ListView.separated(
               controller: _crewScroll,
               scrollDirection: Axis.horizontal,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               itemCount: _crew.length + (_crewReachedEnd ? 0 : 1),
               separatorBuilder: (_, _) => const SizedBox(width: 14),
@@ -558,6 +570,7 @@ class _SearchPageState extends State<SearchPage> {
                 )
               : ListView.builder(
                   controller: _postScroll,
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
                   itemCount: _posts.length + (_postReachedEnd ? 1 : 1),
                   itemBuilder: (context, i) {
@@ -586,6 +599,7 @@ class _SearchPageState extends State<SearchPage> {
                 ),
         ),
       ],
+      ),
     );
   }
 }
