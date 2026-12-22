@@ -212,4 +212,35 @@ void main() {
     expect(find.text('编辑精选'), findsOneWidget); // 回初始态
     expect(find.text('日志 · 共 1 条'), findsNothing);
   });
+
+  testWidgets('连续输入保持焦点：自动搜触发后键盘不收（f07bc31 回归根因回归）', (tester) async {
+    await _pumpPage(tester);
+    final node = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+    int lostFocusCount = 0;
+    node.addListener(() {
+      if (!node.hasFocus) lostFocusCount++;
+    });
+    // 逐字输入，每字跨过 300ms 防抖窗口 → 防抖自动搜真实触发
+    await tester.enterText(find.byType(TextField), '张');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.enterText(find.byType(TextField), '张三');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(); // 网络回包 setState 重建
+    expect(_crewCalls, greaterThanOrEqualTo(1), reason: '自动搜确实发生了');
+    expect(node.hasFocus, isTrue, reason: '连续输入/自动搜不得收键盘');
+    expect(lostFocusCount, 0, reason: '输入期间不得发生任何失焦');
+  });
+
+  testWidgets('结果态点击输入区域外空白才失焦（真实外部点击）', (tester) async {
+    await _pumpPage(tester);
+    final node = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+    await tester.enterText(find.byType(TextField), '张三');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(node.hasFocus, isTrue, reason: '自动搜后仍保持焦点');
+    // 点「日志 · 共 N 条」标题（无手势处理器的区域）→ 外层 GestureDetector 收键盘
+    await tester.tap(find.text('日志 · 共 1 条'));
+    await tester.pump();
+    expect(node.hasFocus, isFalse, reason: '真正点击输入区域外才失焦');
+  });
 }

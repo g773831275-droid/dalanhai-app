@@ -106,9 +106,12 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
-  /// 主动提交（键盘 search 动作 / 历史·精选词点击）→ 写入历史
+  /// 主动提交（键盘 search 动作）→ 收键盘 + 写入历史。
+  /// 历史词条/精选词点击走 _submit(record:false)：点击位置在输入区域外，
+  /// TextField.onTapOutside 已先行收键盘，此处不再重复 unfocus。
   Future<void> _submitFromUser(String q) async {
     _debounce?.cancel(); // 主动提交优先：取消挂起的防抖自动搜，防同词双发
+    _focus.unfocus(); // 键盘 search=主动提交：收键盘；防抖自动搜不收，保连续输入焦点
     final next = await SearchHistory.record(q);
     if (mounted) setState(() => _history = next);
     _submit(q, record: true);
@@ -140,8 +143,9 @@ class _SearchPageState extends State<SearchPage> {
       _resetToInitial();
       return;
     }
-    // 触发搜索即收键盘（键盘 search 动作/防抖自动搜均走本入口）
-    FocusManager.instance.primaryFocus?.unfocus();
+    // 不得在此 unfocus：防抖自动搜也走本入口，收键盘会打断连续输入
+    // （f07bc31 回归根因）。收键盘只发生在：键盘 search 动作（_submitFromUser）、
+    // 点击输入区域外（onTapOutside / 空白 GestureDetector）、拖动列表（onDrag）。
     if (_inFlightQuery == q) return; // single-flight
     final int mySeq = ++_seq;
     _inFlightQuery = q;
