@@ -144,10 +144,29 @@ class _ChartArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
+    // 方案 A（2026-12-24 用户定稿）：左上大陆装饰锚海图 box 左上角，
+    // 不再挂在 393×441 设计画布内 —— 画布经 FittedBox 居中后，宽屏机型
+    // （iPhone Pro Max 430pt）ox≈18.5 会让大陆离屏幕边缘空出 ~12pt；
+    // 锚 box 边缘后全机型一致贴边（用户实测 iPhone 空隙 / AVD 贴边的差异根因）。
+    // 尺寸/外溢量仍乘 s，与海图等比、跨机型比例一致；外溢部分由外层 Stack
+    // 硬裁剪 → 视觉上「紧贴海图边缘」。
+    return LayoutBuilder(builder: (context, constraints) {
+      final ({double s, Offset offset}) t = chartDesignTransform(constraints.biggest);
+      final double s = t.s;
+      return Stack(
       children: [
         // 代码绘制底图（静态层：深海渐变+经纬网+罗盘+暗角，不跟手）
         const Positioned.fill(child: CustomPaint(painter: _ChartBasePainter())),
+        // 左上大陆装饰（极淡 0.20，烘焙雾化朝右下淡出；底色之上、航线/节点之下）
+        Positioned(
+          left: -6 * s,
+          top: -4 * s,
+          width: 145 * s,
+          child: Opacity(
+            opacity: 0.20,
+            child: Image.asset('assets/islands/land_tl.webp'),
+          ),
+        ),
         // 节点层：固定设计画布，等比适配
         // 无手势容器（实现 Bug 修复 2026-12-20）：画布完整可见无需拖动/缩放，
         // 移除 InteractiveViewer 根除「整组岛屿可拖动且 offset 残留」
@@ -160,16 +179,6 @@ class _ChartArea extends StatelessWidget {
               child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    // 左上大陆装饰（极淡 0.20，烘焙雾化朝右下淡出；底色之上、航线之下）
-                    Positioned(
-                      left: -6,
-                      top: -4,
-                      width: 145,
-                      child: Opacity(
-                        opacity: 0.20,
-                        child: Image.asset('assets/islands/land_tl.webp'),
-                      ),
-                    ),
                     // 虚线航线（弱化装饰）
                     Positioned.fill(child: CustomPaint(painter: _RoutePainter())),
                     // 未建设岛屿（远景占位，不可点）
@@ -198,7 +207,8 @@ class _ChartArea extends StatelessWidget {
           ),
         ),
       ],
-    );
+      );
+    });
   }
 
   // SVG v2 布局落位：dx = 节点中心 x，dy = 插画顶 y
@@ -345,7 +355,9 @@ class _ChartBasePainter extends CustomPainter {
     canvas.drawCircle(ringCenter, 133.6 * s,
         ring..color = AppColors.gold.withValues(alpha: 0.035));
 
-    // 6 暗海岸带：四周内阴影 + 右上/左下海岸弧（暗金描边，低对比）
+    // 6 暗海岸带：四周内阴影（2026-12-24 用户定稿：右上/左下两组同心圆弧
+    // （暗金海岸带+细金线）整体删除，海图角落干净；经纬网/中间同心大圆环/
+    // 渐变氛围/暗角全部保留不动）
     final topShade = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
@@ -354,26 +366,6 @@ class _ChartBasePainter extends CustomPainter {
       ).createShader(rect);
     canvas.drawRect(rect, topShade);
     // bottomShade 已归零（A+ 衔接修正）：海图底缘不再被压暗，与槽区连续层无缝
-
-    final coastBand = Paint()
-      ..color = Colors.black.withValues(alpha: 0.08)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 18;
-    final coastLine = Paint()
-      ..color = const Color(0xFF8B794A).withValues(alpha: 0.16)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    // 右上角海岸弧（2026-12-21 方案 B：锚 box 角不变防角落缺口，半径锁设计值×s
-    // 修复前 r=0.52/0.44×boxW 随机宽漂移——iPhone 228.8 vs Pixel7 213.9 观感断裂）
-    final trOuter = Rect.fromCircle(center: Offset(size.width, 0), radius: 204.3 * s);
-    canvas.drawArc(trOuter, pi / 2, pi / 2, false, coastBand);
-    canvas.drawArc(Rect.fromCircle(center: Offset(size.width, 0), radius: 204.3 * s + 13),
-        pi / 2, pi / 2, false, coastLine);
-    // 左下角海岸弧
-    final blOuter = Rect.fromCircle(center: Offset(0, size.height), radius: 172.9 * s);
-    canvas.drawArc(blOuter, -pi / 2, pi / 2, false, coastBand);
-    canvas.drawArc(Rect.fromCircle(center: Offset(0, size.height), radius: 172.9 * s + 13),
-        -pi / 2, pi / 2, false, coastLine);
 
     // 7 边缘暗角（A+ 衔接修正：0.18 → 0.10 起步，避免底缘被压出亮暗台阶）
     canvas.drawRect(rect, Paint()

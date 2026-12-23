@@ -162,17 +162,23 @@ void main() {
         return r == null ? null : toDesign(r, canvas, s);
       }
 
-      for (final key in ['qingxin', 'zaoshui', 'lighthouse', 'learning', 'land']) {
+      for (final key in ['qingxin', 'zaoshui', 'lighthouse', 'learning']) {
         final a = inv(pixel7, key), b = inv(iphone, key);
         expect(a, isNotNull, reason: '$key Pixel7 未渲染');
         expect(b, isNotNull, reason: '$key iPhone 未渲染');
         expect((b!.left - a!.left).abs(), lessThan(0.5), reason: '$key 反算 x 跨机型一致');
         expect((b.top - a.top).abs(), lessThan(0.5), reason: '$key 反算 y 跨机型一致');
       }
-      // 大陆反算 == 常量（left=-6, top=-4）
-      final landDesign = inv(pixel7, 'land')!;
-      expect(landDesign.left, closeTo(-6, 0.5), reason: '大陆锚点锁设计坐标');
-      expect(landDesign.top, closeTo(-4, 0.5), reason: '大陆锚点锁设计坐标');
+      // 大陆（方案 A 2026-12-24）：不再锚设计画布（居中余量 ox 会让宽屏机型
+      // 空隙显形——用户 iPhone 实测），改锚海图 box 左上角：全机型贴边。
+      // 跨机型一致性按「相对 box 的偏移」断言；尺寸仍锁 145s/外溢 6s/4s。
+      for (final m in [pixel7, iphone, threeBtn, narrow]) {
+        final box = m['box']!, land = m['land']!;
+        final s = chartDesignTransform(box.size).s;
+        expect(land.left - box.left, closeTo(-6 * s, 0.5), reason: '大陆左缘=box 左缘外溢 6s（贴边）');
+        expect(land.top - box.top, closeTo(-4 * s, 0.5), reason: '大陆顶缘=box 顶缘外溢 4s（贴边）');
+        expect(land.width, closeTo(145 * s, 0.5), reason: '大陆宽=145s 与海图等比');
+      }
       // 窄屏 scale<1 生效（320/393=0.814）
       final narrowBox = narrow['box']!;
       expect(chartDesignTransform(narrowBox.size).s, closeTo(320 / 393, 0.01),
