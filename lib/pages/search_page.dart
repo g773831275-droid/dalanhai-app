@@ -32,7 +32,7 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   static const int _pageSize = 20; // 服务端 pageParams 钳 ≤20，请求值即分页基准
   // 人工精选词（v1 代码常量：编译期固定=天然可审计；无动态下发）
-  static const List<String> _featuredWords = <String>['航海日记', '打卡', '船长', '岛屿'];
+  static const List<String> _featuredWords = <String>['打卡', '船长', '岛屿'];
 
   final TextEditingController _ctrl = TextEditingController();
   final FocusNode _focus = FocusNode();

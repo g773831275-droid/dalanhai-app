@@ -175,8 +175,8 @@ void main() {
     await tester.tapAt(const Offset(200, 500)); // 初始态空白区
     await tester.pump();
     expect(node?.hasFocus ?? false, isFalse); // 空白点击收键盘
-    // chip 点击行为不变：点「航海日记」精选词 → 发起普通搜索且不写入历史
-    await tester.tap(find.text('航海日记'));
+    // chip 点击行为不变：点「打卡」精选词 → 发起普通搜索且不写入历史
+    await tester.tap(find.text('打卡'));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 500));
     expect(_crewCalls, 1);
