@@ -62,10 +62,10 @@ class _AuthPageState extends State<AuthPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.ocean,
+        backgroundColor: AppColors.cardSolid,
         content: const Text(
           '请先阅读并勾选同意《航海守则》和《隐私政策》',
-          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+          style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500),
         ),
       ),
     );
@@ -285,7 +285,11 @@ class _AuthPageState extends State<AuthPage> {
 
   void _toast(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: AppColors.ocean, behavior: SnackBarBehavior.floating),
+      SnackBar(
+          content: Text(msg, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1200)),
     );
   }
 

@@ -13,7 +13,6 @@ import '../theme/colors.dart';
 import '../theme/typography.dart';
 import '../widgets/at_user_picker.dart';
 import '../widgets/comment_section.dart';
-import '../widgets/hit_test_area.dart';
 import '../widgets/image_viewer.dart';
 import '../widgets/mention_text.dart';
 import '../widgets/social_dialogs.dart';
@@ -57,6 +56,7 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
 
   late CloudPost _post;
   bool _likeBusy = false;
+  bool _favBusy = false; // v2.9.20 收藏切换防连点
   bool _followBusy = false;
   bool _isSelf = false; // 本人日志（右上角菜单切删除入口）
   bool _selfResolved = false; // 本人判定完成前不渲染关注按钮（防闪现）
@@ -177,6 +177,56 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
     } finally {
       _likeBusy = false;
     }
+  }
+
+  // ── v2.9.20 收藏/取消收藏（独立于点赞，互不干扰）──
+  // 乐观更新 → POST favorite/unfavorite → 服务器值对账；失败回滚 + 轻提示。
+  // 成功后广播 kFavoriteChangedSignal（船长页收藏 Tab 等订阅方精确同步）。
+  Future<void> _toggleFavorite() async {
+    if (_favBusy) return;
+    if (!SessionStore.instance.hasToken) {
+      _toast('请先登录后再收藏航海日志');
+      return;
+    }
+    _favBusy = true;
+    final before = _post.favorited;
+    final countBefore = _post.favoriteCount;
+    // 乐观更新（状态翻转 + 计数 ±1，与点赞同款口径）
+    setState(() {
+      _post = _copyWith(
+        favorited: !before,
+        favoriteCount: (countBefore + (before ? -1 : 1)).clamp(0, 1 << 31),
+      );
+    });
+    try {
+      final FavoriteResult r = before
+          ? await _api.unfavoritePost(_post.postId)
+          : await _api.favoritePost(_post.postId);
+      if (!mounted) return;
+      setState(() => _post = _copyWith(
+            favorited: r.favorited,
+            favoriteCount: r.favoriteCount,
+          )); // 对账
+      _toast(r.favorited ? '已收藏' : '已取消收藏');
+      kFavoriteChangedSignal.add(FavoriteChangedEvent(_post.postId, r.favorited));
+    } on ApiException catch (e) {
+      _rollbackFavorite(before, countBefore,
+          toast: e.code == 401 ? '登录已失效，请重新登录' : e.message);
+    } catch (_) {
+      _rollbackFavorite(before, countBefore, toast: '网络异常，请稍后再试');
+    } finally {
+      _favBusy = false;
+    }
+  }
+
+  /// 失败回滚：仅当仍处于乐观态（favorited 已翻转且未被重拉覆盖为服务端真值）
+  /// 才恢复原值并轻提示；已被重拉覆盖则静默不动。
+  void _rollbackFavorite(bool before, int countBefore, {required String toast}) {
+    if (!mounted) return;
+    if (_post.favorited == before) return;
+    setState(() =>
+        _post = _copyWith(favorited: before, favoriteCount: countBefore));
+    _toast(toast);
   }
 
   // ── 关注/取关（FollowState 全局联动：他人主页实时同步）──
@@ -587,17 +637,38 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
                       ),
                     ],
                     const SizedBox(height: 16),
-                    // 操作行（v2.9.6：仅保留点赞 —— 举报/拉黑已收纳进右上角「···」菜单；
-                    // 抖音式布局：主帖点赞靠右，与下方评论点赞共用右基准线）
+                    // 操作行（v2.9.6：举报/拉黑收纳进右上角「···」菜单；
+                    // 抖音式布局：主帖互动靠右，与下方评论点赞共用右基准线）
+                    // v2.9.20 顺序：收藏星标 → 点赞红心（不设评论按钮，评论直接看下方）
+                    // 两个动作统一 48×48 固定热区（大厂规格：Material 最小触控 48dp；
+                    // 图标统一 22 视觉等重，间距 24 清晰分隔）
                     Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                      // 纯隐形热区（48×48）：视觉/字号/间距零变化，布局树不受影响
-                      HitTestArea(
-                        insets: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+                      _actionHitBox(
+                        onTap: _toggleFavorite,
+                        child: Row(children: [
+                          Icon(
+                            _post.favorited ? Icons.star : Icons.star_border,
+                            // star 字形光学尺寸偏小，放大到 26 与 22 号心形视觉等重
+                            size: 26,
+                            color: _post.favorited
+                                ? AppColors.gold
+                                : AppColors.sub,
+                          ),
+                          const SizedBox(width: 4),
+                          Text('${_post.favoriteCount}',
+                              style: TextStyle(
+                                  color: _post.favorited
+                                      ? AppColors.gold
+                                      : AppColors.textTertiary)),
+                        ]),
+                      ),
+                      const SizedBox(width: 24),
+                      _actionHitBox(
                         onTap: _toggleLike,
                         child: Row(children: [
                           Icon(
                             _post.liked ? Icons.favorite : Icons.favorite_border,
-                            size: 20,
+                            size: 22,
                             color: _post.liked ? AppColors.coral : AppColors.sub,
                           ),
                           const SizedBox(width: 4),
@@ -718,7 +789,28 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
   }
 
   // ── 工具 ───────────────────────────────────────────────
-  CloudPost _copyWith({int? likeCount, bool? liked, int? commentCount}) => CloudPost(
+
+  /// 互动动作统一热区：48×48 固定尺寸（收藏星/点赞红心热区完全一致，
+  /// 对标大厂最小触控规格），图标在热区内居中 —— 视觉零变化，命中面积恒等。
+  Widget _actionHitBox({required VoidCallback onTap, required Widget child}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Center(child: child),
+      ),
+    );
+  }
+
+  CloudPost _copyWith(
+          {int? likeCount,
+          bool? liked,
+          int? commentCount,
+          bool? favorited,
+          int? favoriteCount}) =>
+      CloudPost(
         postId: _post.postId,
         type: _post.type,
         content: _post.content,
@@ -731,12 +823,21 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
         liked: liked ?? _post.liked,
         commentCount: commentCount ?? _post.commentCount,
         createdAt: _post.createdAt,
+        favorited: favorited ?? _post.favorited,
+        favoriteCount: favoriteCount ?? _post.favoriteCount,
       );
 
   void _toast(String msg) {
     if (!mounted) return;
+    // 深色底 + 白字（对齐船长页 toast 模板；ocean 底默认黑字会融进背景）
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: AppColors.ocean, behavior: SnackBarBehavior.floating),
+      SnackBar(
+          content: Text(msg,
+              style: const TextStyle(
+                  color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1200)),
     );
   }
 

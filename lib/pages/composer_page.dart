@@ -302,9 +302,11 @@ class _ComposerPageState extends State<ComposerPage> {
       // toast 先发（用未 pop 的 context；SnackBar 挂在根 messenger，跨路由可见）
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(postId > 0 ? '发布成功，已为你跳转到帖子' : '航海日志已发布'),
-          backgroundColor: AppColors.ocean,
+          content: Text(postId > 0 ? '发布成功，已为你跳转到帖子' : '航海日志已发布',
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
           behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1200),
         ),
       );
       // 跟随最终帖子的岛标签：以提交时的实际选中集为准 ——

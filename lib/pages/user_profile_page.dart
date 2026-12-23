@@ -324,9 +324,10 @@ class _UserProfilePageState extends State<UserProfilePage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-          content: Text(msg),
-          backgroundColor: AppColors.ocean,
-          behavior: SnackBarBehavior.floating),
+          content: Text(msg, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1200)),
     );
   }
 

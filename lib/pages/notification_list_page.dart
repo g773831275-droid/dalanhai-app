@@ -215,9 +215,10 @@ class _NotificationListPageState extends State<NotificationListPage> {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: const Text('已全部标记为已读', style: TextStyle(color: Colors.white, fontSize: 13)),
-        backgroundColor: AppColors.ocean,
+        content: const Text('已全部标记为已读', style: TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+        backgroundColor: AppColors.cardSolid,
         behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 1200),
       ));
       // v2.9.14：全部已读本地回写（内存+快照全量置 read），不再全量重拉
       final allIds = _items.map((n) => n.id).toSet();

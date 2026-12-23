@@ -77,8 +77,8 @@ class _MentionTextState extends State<MentionText> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-          content: Text(msg, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-          backgroundColor: AppColors.ocean,
+          content: Text(msg, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
           behavior: SnackBarBehavior.floating,
           duration: const Duration(milliseconds: 800)),
     );

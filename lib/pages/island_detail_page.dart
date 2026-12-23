@@ -190,8 +190,8 @@ class _IslandDetailPageState extends State<IslandDetailPage> {
   void _snack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(msg),
-        backgroundColor: AppColors.ocean,
+        content: Text(msg, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+        backgroundColor: AppColors.cardSolid,
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 2),
       ),

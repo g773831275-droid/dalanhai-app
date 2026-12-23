@@ -27,7 +27,8 @@ import '../pages/user_profile_page.dart';
 /// ① 头像简介区：头像(点击换) + 昵称 + 航级标签占位(开关控制) + 简介 +【编辑资料】
 /// ② 数据统计栏：航海日志/关注/粉丝 + 累计打卡/最长连续登岛（关注/粉丝可点弹列表）
 /// ③ 征服证书专区：横向滚动卡片（复用打卡/证书数据，无证书海盗旗占位）
-/// ④ 航海日志 / SAIL LOG 双 Tab：我的日志 | 点赞的日志（Tab 样式参照船员服务菜单；
+/// ④ 航海日志 / SAIL LOG 三 Tab：我的日志 | 点赞的日志 | 收藏的日志
+///    （Tab 样式参照船员服务菜单；
 ///    解决日志过多导致底部服务菜单下沉难以触达的问题）
 /// ⑤ 船员服务菜单（单一组）：联系船务长 · 打卡提醒 · 账号设置（子页含黑名单/隐私/登出）
 ///
@@ -52,14 +53,21 @@ class _CaptainTabState extends State<CaptainTab> {
   // 大蓝海支持者徽章（纯纪念装饰；has==true 时征服证书区展示徽章卡片）
   CloudSupporterBadge _badge = CloudSupporterBadge.none;
 
-  // 双 Tab（false=我的日志 / true=点赞的日志）
-  bool _likedTab = false;
+  // 三 Tab（v2.9.20 改造：0=我的日志 / 1=点赞的日志 / 2=收藏的日志）
+  // 三列表状态各自独立缓存，切换不重置（回到 Tab 直接展示上次内容）
+  static const int tabMine = 0;
+  static const int tabLiked = 1;
+  static const int tabFav = 2;
+  int _tabIndex = tabMine;
   final List<CloudPost> _myPosts = <CloudPost>[];
   final List<CloudPost> _likedPosts = <CloudPost>[];
+  final List<CloudPost> _favPosts = <CloudPost>[];
   int _myTotal = 0;
   int _likedTotal = 0;
+  int _favTotal = 0;
   bool _myReachedEnd = false;
   bool _likedReachedEnd = false;
+  bool _favReachedEnd = false;
   bool _loadingPosts = false;
   bool _loadingMore = false;
 
@@ -77,6 +85,9 @@ class _CaptainTabState extends State<CaptainTab> {
   // ── 卡片红心点赞（2026-12-21 开通，与港口流/详情页同口径）──
   final Set<int> _likeBusy = <int>{}; // 防连点按帖隔离
   StreamSubscription<LikeChangedEvent>? _likeSub;
+
+  // ── v2.9.20 收藏状态同步（详情页收藏/取消收藏 → 收藏 Tab 精确同步）──
+  StreamSubscription<FavoriteChangedEvent>? _favSub;
 
   // ── 批量操作栏吸顶（锚点=船长导航栏底部，即本 Tab 视口顶部）──
   // 流内 banner 挂 GlobalKey 用于定位；吸顶时流内 banner 原位保留高度
@@ -100,8 +111,11 @@ class _CaptainTabState extends State<CaptainTab> {
     // 双击底部「船长」Tab（app.dart 发信号）→ 回顶 + 刷新（与下拉同源拉取）
     kCaptainScrollTopSignal.addListener(_onScrollTopSignal);
     kCaptainRefreshSignal.addListener(_onDoubleTapRefresh);
-    // 详情页/他人主页点赞 → 全局信号 → 双 Tab 列表按 postId 精确本地同步
+    // 详情页/他人主页点赞 → 全局信号 → 三 Tab 列表按 postId 精确本地同步
     _likeSub = kLikeChangedSignal.stream.listen(_onLikeChanged);
+    // 详情页收藏/取消收藏 → 全局信号 → 三 Tab 列表 favorited 标记同步；
+    // 收藏 Tab 收到取消收藏事件时移除该卡（列表语义 = 我收藏过的日志）
+    _favSub = kFavoriteChangedSignal.stream.listen(_onFavoriteChanged);
   }
 
   /// 双击船长 Tab 回顶：平滑滚回页面顶部。
@@ -149,6 +163,7 @@ class _CaptainTabState extends State<CaptainTab> {
   void dispose() {
     _profileDebounce?.cancel();
     _likeSub?.cancel();
+    _favSub?.cancel();
     _boundStore?.removeListener(_onStoreChanged);
     FollowState.instance.removeListener(_onStoreChanged);
     kPostDeletedSignal.removeListener(_onPostDeleted);
@@ -208,30 +223,42 @@ class _CaptainTabState extends State<CaptainTab> {
     }
   }
 
-  List<CloudPost> get _currentPosts => _likedTab ? _likedPosts : _myPosts;
+  List<CloudPost> get _currentPosts {
+    switch (_tabIndex) {
+      case tabLiked:
+        return _likedPosts;
+      case tabFav:
+        return _favPosts;
+      default:
+        return _myPosts;
+    }
+  }
 
   Future<void> _loadPosts() async {
     if (_loadingPosts) return;
     setState(() => _loadingPosts = true);
     try {
       final uid = await _myUid();
-      final r = _likedTab
-          ? await CloudApi.instance.fetchLikedPosts(size: _size)
-          : await CloudApi.instance.fetchUserPosts(uid, size: _size);
+      final r = switch (_tabIndex) {
+        tabLiked => await CloudApi.instance.fetchLikedPosts(size: _size),
+        tabFav => await CloudApi.instance.fetchFavoritePosts(size: _size),
+        _ => await CloudApi.instance.fetchUserPosts(uid, size: _size),
+      };
       if (!mounted) return;
       setState(() {
-        if (_likedTab) {
-          _likedPosts
-            ..clear()
-            ..addAll(r.list);
-          _likedTotal = r.total;
-          _likedReachedEnd = !r.hasMore;
-        } else {
-          _myPosts
-            ..clear()
-            ..addAll(r.list);
-          _myTotal = r.total;
-          _myReachedEnd = !r.hasMore;
+        switch (_tabIndex) {
+          case tabLiked:
+            _likedPosts..clear()..addAll(r.list);
+            _likedTotal = r.total;
+            _likedReachedEnd = !r.hasMore;
+          case tabFav:
+            _favPosts..clear()..addAll(r.list);
+            _favTotal = r.total;
+            _favReachedEnd = !r.hasMore;
+          default:
+            _myPosts..clear()..addAll(r.list);
+            _myTotal = r.total;
+            _myReachedEnd = !r.hasMore;
         }
         _loadingPosts = false;
       });
@@ -245,27 +272,40 @@ class _CaptainTabState extends State<CaptainTab> {
   Future<void> _loadMore() async {
     if (_loadingMore || _loadingPosts) return;
     final posts = _currentPosts;
-    final reachedEnd = _likedTab ? _likedReachedEnd : _myReachedEnd;
+    final reachedEnd = switch (_tabIndex) {
+      tabLiked => _likedReachedEnd,
+      tabFav => _favReachedEnd,
+      _ => _myReachedEnd,
+    };
     if (reachedEnd) return;
     _loadingMore = true;
     final page = (posts.length / _size).floor() + 1;
     try {
       final uid = await _myUid();
-      final r = _likedTab
-          ? await CloudApi.instance.fetchLikedPosts(page: page, size: _size)
-          : await CloudApi.instance.fetchUserPosts(uid, page: page, size: _size);
+      final r = switch (_tabIndex) {
+        tabLiked =>
+          await CloudApi.instance.fetchLikedPosts(page: page, size: _size),
+        tabFav =>
+          await CloudApi.instance.fetchFavoritePosts(page: page, size: _size),
+        _ => await CloudApi.instance.fetchUserPosts(uid, page: page, size: _size),
+      };
       if (!mounted) return;
       final known = posts.map((p) => p.postId).toSet();
       setState(() {
         final fresh = r.list.where((p) => !known.contains(p.postId)).toList();
-        if (_likedTab) {
-          _likedPosts.addAll(fresh);
-          _likedTotal = r.total;
-          _likedReachedEnd = !r.hasMore;
-        } else {
-          _myPosts.addAll(fresh);
-          _myTotal = r.total;
-          _myReachedEnd = !r.hasMore;
+        switch (_tabIndex) {
+          case tabLiked:
+            _likedPosts.addAll(fresh);
+            _likedTotal = r.total;
+            _likedReachedEnd = !r.hasMore;
+          case tabFav:
+            _favPosts.addAll(fresh);
+            _favTotal = r.total;
+            _favReachedEnd = !r.hasMore;
+          default:
+            _myPosts.addAll(fresh);
+            _myTotal = r.total;
+            _myReachedEnd = !r.hasMore;
         }
       });
     } on ApiException {
@@ -275,12 +315,13 @@ class _CaptainTabState extends State<CaptainTab> {
     }
   }
 
-  /// 切换双 Tab：清空目标列表重拉（切换流畅、数据准确无重复）
-  void _switchTab(bool liked) {
-    if (_likedTab == liked) return;
+  /// 切换 Tab：目标列表已缓存则直接展示（切换流畅），未加载过才拉取；
+  /// 每次进入都后台对账重拉，保证计数/状态与云端一致。
+  void _switchTab(int index) {
+    if (_tabIndex == index) return;
     setState(() {
-      _likedTab = liked;
-      // 切 Tab 退出批量模式（批量仅限我的日志）
+      _tabIndex = index;
+      // 切出我的日志退出批量模式（批量仅限我的日志）
       _batchMode = false;
       _selectedIds.clear();
       _batchBarStuck = false;
@@ -295,7 +336,7 @@ class _CaptainTabState extends State<CaptainTab> {
   // ── 卡片红心点赞（2026-12-21 开通，与港口流/详情页同口径）──
   //
   // 乐观切换 → POST /api/post/:id/like（幂等 toggle）→ 服务器值对账；
-  // 失败回滚；双 Tab 都可点赞。「点赞的日志」Tab 取消赞后本地移除该卡
+  // 失败回滚；三 Tab 都可点赞。「点赞的日志」Tab 取消赞后本地移除该卡
   // （列表语义 = 我赞过的日志，已取消的留在列表里会误导）。
   // ⚠️ 在途期间列表可能被重拉（_loadPosts clear+addAll 下标全失效）或切 Tab
   // （_currentPosts 换列表）：回包/回滚一律按 postId 重新 indexWhere 定位——
@@ -326,7 +367,7 @@ class _CaptainTabState extends State<CaptainTab> {
       if (j >= 0) {
         setState(() {
           posts[j] = posts[j].copyWith(likeCount: r.likeCount, liked: r.liked); // 对账
-          if (_likedTab && !r.liked) {
+          if (_tabIndex == tabLiked && !r.liked) {
             // 「点赞的日志」Tab 取消赞：对账后本地移除
             posts.removeWhere((p) => p.postId == postId);
             _likedTotal = (_likedTotal - 1).clamp(0, 1 << 31);
@@ -363,10 +404,10 @@ class _CaptainTabState extends State<CaptainTab> {
     _toast(toast);
   }
 
-  /// 详情页/他人主页点赞 → 双 Tab 列表按 postId 精确同步（幂等，不再调接口）。
+  /// 详情页/他人主页点赞 → 三 Tab 列表按 postId 精确同步（幂等，不再调接口）。
   /// 「点赞的日志」Tab 收到取消赞事件时同步移除该卡。
   void _onLikeChanged(LikeChangedEvent e) {
-    for (final list in <List<CloudPost>>[_myPosts, _likedPosts]) {
+    for (final list in <List<CloudPost>>[_myPosts, _likedPosts, _favPosts]) {
       final i = list.indexWhere((p) => p.postId == e.postId);
       if (i < 0) continue;
       final isLikedTabList = identical(list, _likedPosts);
@@ -377,6 +418,26 @@ class _CaptainTabState extends State<CaptainTab> {
           _likedTotal = (_likedTotal - 1).clamp(0, 1 << 31);
         } else {
           list[i] = list[i].copyWith(likeCount: e.likeCount, liked: e.liked);
+        }
+      });
+      return;
+    }
+  }
+
+  /// 详情页收藏/取消收藏 → 三 Tab 列表 favorited 标记精确同步（幂等，不调接口）。
+  /// 「收藏的日志」Tab 收到取消收藏事件时移除该卡（语义 = 我收藏过的日志）。
+  void _onFavoriteChanged(FavoriteChangedEvent e) {
+    for (final list in <List<CloudPost>>[_myPosts, _likedPosts, _favPosts]) {
+      final i = list.indexWhere((p) => p.postId == e.postId);
+      if (i < 0) continue;
+      final isFavList = identical(list, _favPosts);
+      if (!mounted) return;
+      setState(() {
+        if (isFavList && !e.favorited) {
+          list.removeAt(i);
+          _favTotal = (_favTotal - 1).clamp(0, 1 << 31);
+        } else {
+          list[i] = list[i].copyWith(favorited: e.favorited);
         }
       });
       return;
@@ -398,7 +459,7 @@ class _CaptainTabState extends State<CaptainTab> {
 
   /// 长按「我的日志」单条日志 → 底部弹出操作菜单（Sheet 垂直排列 + 固定取消）
   Future<void> _showPostMenu(CloudPost post) async {
-    if (_batchMode || _likedTab || _topBusy) return;
+    if (_batchMode || _tabIndex != tabMine || _topBusy) return;
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -548,7 +609,7 @@ class _CaptainTabState extends State<CaptainTab> {
   /// 在滚动监听与帧回调中调用，状态翻转才 setState，滚动帧零额外开销。
   void _updateBatchBarStuck() {
     var stuck = false;
-    if (_batchMode && !_likedTab) {
+    if (_batchMode && _tabIndex == tabMine) {
       final barCtx = _batchBarKey.currentContext;
       if (barCtx != null) {
         final barBox = barCtx.findRenderObject()! as RenderBox;
@@ -674,7 +735,7 @@ class _CaptainTabState extends State<CaptainTab> {
           ),
           // 批量操作栏吸顶层：固定在船长导航栏正下方（本 Tab 视口顶部），
           // 与导航栏互不遮挡；样式/回调与流内 banner 完全同源
-          if (_batchMode && !_likedTab && _batchBarStuck)
+          if (_batchMode && _tabIndex == tabMine && _batchBarStuck)
             Positioned(
               left: 14,
               right: 14,
@@ -906,7 +967,7 @@ class _CaptainTabState extends State<CaptainTab> {
     return ProfileCertGallery(certificates: p.certificates, badge: _badge);
   }
 
-  // ── ④ 双 Tab 栏（样式参照船员服务菜单：ocean→deep 渐变 + 蓝描边）──
+  // ── ④ 三 Tab 栏（样式参照船员服务菜单：ocean→deep 渐变 + 蓝描边）──
   Widget _buildTabBar() {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -923,18 +984,20 @@ class _CaptainTabState extends State<CaptainTab> {
       ),
       child: Row(
         children: [
-          Expanded(child: _tabItem('我的日志', !_likedTab)),
+          Expanded(child: _tabItem('我的日志', _tabIndex == tabMine, tabMine)),
           const SizedBox(width: 4),
-          Expanded(child: _tabItem('点赞的日志', _likedTab)),
+          Expanded(child: _tabItem('点赞的日志', _tabIndex == tabLiked, tabLiked)),
+          const SizedBox(width: 4),
+          Expanded(child: _tabItem('收藏的日志', _tabIndex == tabFav, tabFav)),
         ],
       ),
     );
   }
 
-  Widget _tabItem(String label, bool active) {
+  Widget _tabItem(String label, bool active, int index) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _switchTab(label == '点赞的日志'),
+      onTap: () => _switchTab(index),
       child: Container(
         height: 38,
         alignment: Alignment.center,
@@ -967,19 +1030,28 @@ class _CaptainTabState extends State<CaptainTab> {
         padding: const EdgeInsets.symmetric(vertical: 20),
         child: Center(
           child: Text(
-            _likedTab ? '还没有点赞过任何航海日志' : '还没有发布过航海日志，点底栏 ＋ 发出第一条',
+            // 三 Tab 各自独立空态提示
+            switch (_tabIndex) {
+              tabLiked => '还没有点赞过任何航海日志',
+              tabFav => '还没有收藏任何航海日志',
+              _ => '还没有发布过航海日志，点底栏 ＋ 发出第一条',
+            },
             style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
           ),
         ),
       );
     }
-    final total = _likedTab ? _likedTotal : _myTotal;
+    final total = switch (_tabIndex) {
+      tabLiked => _likedTotal,
+      tabFav => _favTotal,
+      _ => _myTotal,
+    };
     return Column(
       children: [
         // v2.9.8 批量模式操作栏（仅我的日志；【全选】【删除选中】【退出批量】）
         // 吸顶时原位保留高度占位（不可见+不可命中）→ 列表零跳动；
         // 可见副本由 build 中 Stack 吸顶层渲染，样式/回调同源
-        if (_batchMode && !_likedTab)
+        if (_batchMode && _tabIndex == tabMine)
           IgnorePointer(
             ignoring: _batchBarStuck,
             child: Opacity(
@@ -990,10 +1062,10 @@ class _CaptainTabState extends State<CaptainTab> {
               ),
             ),
           ),
-        // 点赞的日志：作者头像点击进对方主页；我的日志：进自身公开预览。
-        // 长按菜单/批量勾选仅限我的日志；点赞的日志 Tab 无菜单
+        // 点赞/收藏的日志：作者头像点击进对方主页；我的日志：进自身公开预览。
+        // 长按菜单/批量勾选仅限我的日志；点赞/收藏的日志 Tab 无菜单
         ..._currentPosts.map((post) {
-          final mine = !_likedTab;
+          final mine = _tabIndex == tabMine;
           return CloudPostCard(
             post: post,
             onAvatarTap: (author) {
@@ -1018,9 +1090,12 @@ class _CaptainTabState extends State<CaptainTab> {
             child: Text(
               _loadingMore
                   ? '正在打捞更多日志…'
-                  : (_likedTab ? _likedReachedEnd : _myReachedEnd)
-                      ? '已经到底啦 · 共 $total 条'
-                      : '',
+                  : switch (_tabIndex) {
+                      tabLiked when _likedReachedEnd => '已经到底啦 · 共 $total 条',
+                      tabFav when _favReachedEnd => '已经到底啦 · 共 $total 条',
+                      tabMine when _myReachedEnd => '已经到底啦 · 共 $total 条',
+                      _ => '',
+                    },
               style: const TextStyle(fontSize: 11, color: AppColors.textTertiary),
             ),
           ),

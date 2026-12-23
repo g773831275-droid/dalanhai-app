@@ -112,7 +112,11 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
   void _toast(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: AppColors.ocean, behavior: SnackBarBehavior.floating),
+      SnackBar(
+          content: Text(msg, style: const TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1200)),
     );
   }
 

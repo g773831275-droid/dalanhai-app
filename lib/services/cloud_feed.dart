@@ -43,6 +43,19 @@ class LikeChangedEvent {
 final StreamController<LikeChangedEvent> kLikeChangedSignal =
     StreamController<LikeChangedEvent>.broadcast();
 
+/// 收藏变更全局事件（v2.9.20 帖子收藏）：
+/// 详情页收藏/取消收藏成功（服务器对账后）广播，订阅方（船长页收藏 Tab 等）
+/// 按 postId 精确本地同步 favorited；收藏 Tab 收到取消收藏事件时移除该卡
+/// （列表语义 = 我收藏过的日志，已取消的留在列表里会误导）。
+class FavoriteChangedEvent {
+  const FavoriteChangedEvent(this.postId, this.favorited);
+  final int postId;
+  final bool favorited;
+}
+
+final StreamController<FavoriteChangedEvent> kFavoriteChangedSignal =
+    StreamController<FavoriteChangedEvent>.broadcast();
+
 /// 评论数变更全局信号（v2.9.7.1 详情页发评论/删评论 value++；
 /// 船长页「我的日志」等独立列表订阅后重拉，保证评论计数与详情页一致）
 final ValueNotifier<int> kCommentCountChangedSignal = ValueNotifier<int>(0);

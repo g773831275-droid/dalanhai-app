@@ -225,7 +225,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
   void _block(BuildContext context, DataStore store, String name) {
     store.blockUser(name);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已拉黑 $name'), backgroundColor: AppColors.ocean, behavior: SnackBarBehavior.floating),
+      SnackBar(
+          content: Text('已拉黑 $name',
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 1200)),
     );
     Navigator.pop(context);
   }
@@ -233,7 +238,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
   void _report(BuildContext context, DataStore store, String id) {
     store.reportPost(id);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已举报，感谢维护航海秩序'), backgroundColor: AppColors.ocean, behavior: SnackBarBehavior.floating),
+      const SnackBar(
+          content: Text('已举报，感谢维护航海秩序',
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 13)),
+          backgroundColor: AppColors.cardSolid,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(milliseconds: 1200)),
     );
   }
 

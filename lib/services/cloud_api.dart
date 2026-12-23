@@ -672,6 +672,23 @@ class CloudApi {
     return LikeResult.fromJson(data);
   }
 
+  /// 收藏帖子（POST /api/post/favorite，body {postId}；幂等）
+  /// v2.9.20 帖子收藏：出参 { postId, favorited, favoriteCount }
+  Future<FavoriteResult> favoritePost(int postId) async {
+    final data = await _request('POST', '/api/post/favorite',
+        body: <String, dynamic>{'postId': postId}) as Map<String, dynamic>;
+    invalidateReadCache('/api/post/$postId?'); // isFavorited 口径随写失效
+    return FavoriteResult.fromJson(data);
+  }
+
+  /// 取消收藏（POST /api/post/unfavorite，body {postId}；幂等）
+  Future<FavoriteResult> unfavoritePost(int postId) async {
+    final data = await _request('POST', '/api/post/unfavorite',
+        body: <String, dynamic>{'postId': postId}) as Map<String, dynamic>;
+    invalidateReadCache('/api/post/$postId?');
+    return FavoriteResult.fromJson(data);
+  }
+
   /// 拉黑用户（POST /api/user/block）。幂等；创始人不可被拉黑（403）
   Future<bool> blockUser(int targetUid) async {
     final data = await _request('POST', '/api/user/block',
@@ -1109,6 +1126,14 @@ class CloudApi {
   /// 后端自动剔除双向拉黑用户的帖子（点赞列表专用过滤）
   Future<PagedPosts> fetchLikedPosts({int page = 1, int size = 10}) async {
     final data = await _request('GET', '/api/user/liked-posts',
+        query: <String, String>{'page': '$page', 'size': '$size'}) as Map<String, dynamic>;
+    return PagedPosts.fromJson(data);
+  }
+
+  /// 当前用户收藏的日志列表分页（GET /api/favorites/list，按收藏时间倒序）
+  /// v2.9.20 船长页「收藏的日志」Tab；后端自动剔除双向拉黑用户的帖子
+  Future<PagedPosts> fetchFavoritePosts({int page = 1, int size = 10}) async {
+    final data = await _request('GET', '/api/favorites/list',
         query: <String, String>{'page': '$page', 'size': '$size'}) as Map<String, dynamic>;
     return PagedPosts.fromJson(data);
   }

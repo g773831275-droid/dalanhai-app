@@ -71,6 +71,8 @@ class CloudPost {
     this.coverKey,
     this.island,
     this.isTop = false,
+    this.favorited = false,
+    this.favoriteCount = 0,
   });
 
   factory CloudPost.fromJson(Map<String, dynamic> j) => CloudPost(
@@ -87,6 +89,9 @@ class CloudPost {
         commentCount: (j['commentCount'] as num?)?.toInt() ?? 0,
         createdAt: (j['createdAt'] as String?) ?? '',
         isTop: (j['isTop'] as bool?) ?? false,
+        // v2.9.20 帖子收藏（后端 isFavorited；旧服务端无此字段 → false 兜底）
+        favorited: (j['isFavorited'] as bool?) ?? false,
+        favoriteCount: (j['favoriteCount'] as num?)?.toInt() ?? 0,
       );
 
   final int postId;
@@ -107,8 +112,21 @@ class CloudPost {
   /// v2.9.8：主页日志置顶（仅影响 /api/user/:uid/posts 列表排序，港口流不受影响）
   final bool isTop;
 
-  /// 乐观更新用（置顶即时回显；likeCount/liked 供主页列表点赞乐观切换/对账）
-  CloudPost copyWith({bool? isTop, int? likeCount, bool? liked}) => CloudPost(
+  /// v2.9.20：当前用户是否已收藏（后端 isFavorited；独立于点赞）
+  final bool favorited;
+
+  /// v2.9.20：收藏总数（详情页星标右侧计数，与点赞同款展示）
+  final int favoriteCount;
+
+  /// 乐观更新用（置顶即时回显；likeCount/liked 供主页列表点赞乐观切换/对账；
+  /// favorited/favoriteCount 供详情页收藏星乐观切换）
+  CloudPost copyWith(
+          {bool? isTop,
+          int? likeCount,
+          bool? liked,
+          bool? favorited,
+          int? favoriteCount}) =>
+      CloudPost(
         postId: postId,
         type: type,
         content: content,
@@ -122,6 +140,8 @@ class CloudPost {
         commentCount: commentCount,
         createdAt: createdAt,
         isTop: isTop ?? this.isTop,
+        favorited: favorited ?? this.favorited,
+        favoriteCount: favoriteCount ?? this.favoriteCount,
       );
 }
 
@@ -345,6 +365,25 @@ class LikeResult {
 
   final int likeCount;
   final bool liked;
+}
+
+/// 收藏切换返回（POST /api/post/favorite · /api/post/unfavorite）
+class FavoriteResult {
+  const FavoriteResult({
+    required this.postId,
+    required this.favorited,
+    required this.favoriteCount,
+  });
+
+  factory FavoriteResult.fromJson(Map<String, dynamic> j) => FavoriteResult(
+        postId: (j['postId'] as num?)?.toInt() ?? 0,
+        favorited: (j['favorited'] as bool?) ?? false,
+        favoriteCount: (j['favoriteCount'] as num?)?.toInt() ?? 0,
+      );
+
+  final int postId;
+  final bool favorited;
+  final int favoriteCount;
 }
 
 /// 热门标签条目（GET /api/tag/list）
