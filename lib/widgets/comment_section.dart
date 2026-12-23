@@ -331,14 +331,28 @@ class CommentSectionState extends State<CommentSection> {
       return;
     }
     setState(() => _highlightCommentId = commentId);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    void anchor() {
       final ctx = key!.currentContext;
       if (ctx != null) {
         Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 400), alignment: 0.1);
       }
-    });
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _highlightCommentId = null);
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => anchor());
+    // 2026-12-24 末页目标回归修复：帖子正文/截图解码晚于评论渲染时，
+    // 上方内容增高会把已锚定的视口重新顶开（post 195 末条实测：锚定后
+    // 视口被顶回列表顶部）。300/700/1200ms 三次重新锚定直到布局稳定；
+    // 高亮同步延至 3s 并加会话守卫（旧会话不得清掉新会话的高亮）
+    for (final int delayMs in const [300, 700, 1200]) {
+      Future.delayed(Duration(milliseconds: delayMs), () {
+        if (session != _locateSession || !mounted) return;
+        anchor();
+      });
+    }
+    Future.delayed(const Duration(milliseconds: 3000), () {
+      if (mounted && _locateSession == session) {
+        setState(() => _highlightCommentId = null);
+      }
     });
   }
 
