@@ -127,8 +127,13 @@ Future<CommentSectionState> _pumpSection(
   final state = key.currentState!;
   // 消息定位链路（详情页同款：首屏完成后调 scrollToComment）
   if (initialCommentId != null) {
-    await state.scrollToComment(initialCommentId);
-    await tester.pump(const Duration(milliseconds: 100));
+    // 2026-12-23 定位闭环：scrollToComment 含延迟轮询（50ms×N 等行 build）——
+    // FakeAsync 假时钟只随 pump 推进，内联 await 会死锁（曾挂 8 分钟）。
+    // 驱动序：先发起 → pump 推进假时钟让轮询耗完 → 再收 await → 冲掉 SnackBar 定时器
+    final Future<void> locating = state.scrollToComment(initialCommentId);
+    await tester.pump(const Duration(seconds: 3));
+    await locating;
+    await tester.pump(const Duration(seconds: 5));
   }
   return state;
 }
@@ -136,6 +141,9 @@ Future<CommentSectionState> _pumpSection(
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    // 2026-12-23 读缓存接入 CloudApi（429 缓解）：单例缓存跨 testWidgets
+    // 串味会污染 mock 请求计数（B 用例缓存的 p1 命中 C 用例）→ 每用例全量失效
+    CloudApi.instance.invalidateReadCache('/');
   });
 
   testWidgets('A. total=44/size=10：第 5 页只请求一次并到底，无 page=6',
@@ -256,10 +264,11 @@ void main() {
       expect(mock.pageHits.containsKey('page=6'), isFalse);
     }
 
-    // 重复进入（新实例）：loadFirst 重拉 page1（预热/线程状态随实例隔离）
+    // 重复进入（新实例）：预热/线程状态随实例隔离；2026-12-23 读缓存（429 缓解）
+    // 10s TTL 内 loadFirst 直接命中，不发网络请求（原「重拉 page1」断言随降频
+    // 语义更新——越权预取防护由 0 请求更强满足；TTL 过期重拉由 read_cache ⑥ 覆盖）
     final (:api, :mock) = _harness();
     await _pumpSection(tester);
-    expect(mock.pageHits['page=1'], 1);
-    expect(mock.requests, 1, reason: '新实例仅首屏一次，无越权预取');
+    expect(mock.requests, 0, reason: '10s TTL 内重复进入 = 缓存命中零请求（无越权预取）');
   });
 }

@@ -74,6 +74,11 @@ class CommentSectionState extends State<CommentSection> {
   int _nextPage = 1; // 下一页页码；loadFirst 成功后 = 服务端回执 page+1
   int _consecutiveFailures = 0; // 连续失败计数（退避封顶）
   static const int _maxConsecutiveFailures = 3;
+  // 2026-12-23 定位闭环：分页最近一次失败码（null=未失败/成功），供定位失败 toast 分类
+  int? _lastLoadErrorCode;
+  // 2026-12-23 定位闭环：定位会话号——新一轮 scrollToComment 使旧定位循环全部失效，
+  // 防止连续点两条消息时旧加载/展开循环继续跑把新定位顶掉
+  int _locateSession = 0;
   final Set<int> _likeBusy = <int>{}; // 评论点赞防抖
   bool _deleting = false;
 
@@ -134,11 +139,13 @@ class CommentSectionState extends State<CommentSection> {
         _reachedEnd = !r.hasMore || r.list.isEmpty; // 空页兜底到底
         _nextPage = r.page + 1; // 服务端回执页码 +1，与列表长度解耦
         _consecutiveFailures = 0;
+        _lastLoadErrorCode = null;
       });
       _prefetchReplies(r.list);
       return true;
     } on ApiException catch (e) {
       _consecutiveFailures++;
+      _lastLoadErrorCode = e.code; // 定位失败 toast 分类依据
       // 服务端明确拒绝/故障（风控 403、限频 429、5xx）→ 一次即封顶，
       // 不给自动循环任何重发同一页的机会（12-21 十连发 403 教训）
       if (e.code == 403 || e.code == 429 || (e.code >= 500 && e.code < 600)) {
@@ -147,6 +154,7 @@ class CommentSectionState extends State<CommentSection> {
       return false;
     } catch (_) {
       _consecutiveFailures++;
+      _lastLoadErrorCode = -1; // 网络/解析异常
       return false;
     } finally {
       _loadingMore = false;
@@ -240,7 +248,7 @@ class CommentSectionState extends State<CommentSection> {
     // 子评论：找到所属根评论线程 → 展开 → 定位根块（子评论在根块内可见）
     for (final e in _threads.entries) {
       if (e.value.list.any((x) => x.commentId == commentId)) {
-        if (!e.value.expanded) _expandReplies(e.key);
+        if (!e.value.expanded) unawaited(_expandReplies(e.key));
         return _keyOf(e.key);
       }
     }
@@ -248,13 +256,25 @@ class CommentSectionState extends State<CommentSection> {
   }
 
   /// 外部（消息中心）定位：目标可能不在首页 → 逐页 loadMore 直到找到或到底。
-  /// v2.0.7 修复：目标若是某根评论折叠分页里的子回复（预热只载前 2 条，
-  /// 逐页 loadMore 只加载一级评论够不到）→ 逐根展开拉全回复链查找。
+  /// 2026-12-23 定位闭环重构（uid23 末页竞态实锤：44 条顶层评论目标在第 5 页，
+  /// loadMore setState 后同微任务查 key → 行未 build → currentContext=null →
+  /// 被误判为子回复 → 逐根展开 30+ 请求撞 403 → 静默放弃）：
+  /// ① 加载完成后等一帧（endOfFrame）再查 key；
+  /// ② 数据层确认目标已在 _comments → 直接滚动，不再逐根展开；
+  /// ③ 仅当已到底且数据层确认不在 _comments（探针已确认存在 → 必为子回复）才进展开；
+  ///    加载不完整（失败/未到底）不展开——数据不能证明它不是顶层；
+  /// ④ 失败不静默：403/429 →「操作频繁」；其余 →「暂时无法定位」
+  ///    （「已删除」仍由消息中心探针 404 →「该评论已删除」负责）；
+  /// ⑤ 会话号防顶掉：新一轮定位使旧循环全部失效；403 终止本轮，不重复请求硬闯。
   Future<void> scrollToComment(int commentId) async {
+    final int session = ++_locateSession;
     // 等首屏评论加载完成（loadFirst 期间 loadMore 会被 _loading guard 拒绝）
     for (int i = 0; i < 50 && _loading; i++) {
       await Future.delayed(const Duration(milliseconds: 100));
+      if (session != _locateSession || !mounted) return;
     }
+    bool loadFailed = false;
+    int? errCode;
     for (int i = 0; i < 10 && !_reachedEnd; i++) {
       if (_locateContext(commentId) != null) break;
       // 2026-12-22 分页风暴修复：loadMore 失败（403/429/5xx/网络/退避封顶）
@@ -262,18 +282,54 @@ class CommentSectionState extends State<CommentSection> {
       // → 同一页十连发 403）。目标不存在时由 _reachedEnd 到底自然终止，
       // 循环次数上界 10 兜底，定位有界。
       final bool advanced = await loadMore();
-      if (!advanced) break;
+      if (!advanced) {
+        loadFailed = true;
+        errCode = _lastLoadErrorCode;
+        break;
+      }
+      if (session != _locateSession || !mounted) return;
     }
     var key = _locateContext(commentId);
-    if (key == null && mounted) {
-      // 子回复兜底：逐根展开拉全回复链后重查（已可见回复在上方循环已命中，
-      // 不会走到这里）；全部根查完仍无（已删/异常 id）→ 静默不定位，
-      // 正常停留在帖子，不卡死不报错
-      final int? rootId = await _searchRepliesAcrossThreads(commentId);
-      if (!mounted) return;
-      if (rootId != null) key = _locateContext(commentId);
+    // ① 等渲染：刚 load 的行完成 build 后 GlobalKey.currentContext 才有值。
+    //    延迟轮询实现（生产 50ms≈3 帧足够；兼容测试 FakeAsync——endOfFrame
+    //    在无 pump 的测试绑定里永不完成，曾致 flutter test 整体挂死 15 分钟）
+    for (int i = 0; i < 6 && key == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (session != _locateSession || !mounted) return;
+      key = _locateContext(commentId);
     }
-    if (key == null || !mounted) return;
+    // ② 数据层确认目标已是顶层评论 → 直接滚动（绝不进展开流程）；
+    //    行 build 异常迟缓时再给一轮渲染耐心（总等待上限 ~800ms）
+    if (key == null && _comments.any((c) => c.commentId == commentId)) {
+      for (int i = 0; i < 10 && key == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        if (session != _locateSession || !mounted) return;
+        key = _locateContext(commentId);
+      }
+    }
+    // ③ 数据层确认不是顶层（已到底 + 不在 _comments）才允许进展开流程；
+    //    展开中任一失败（403/超时/网络）→ 终止本轮，不靠重复请求硬闯
+    if (key == null && !loadFailed && _reachedEnd
+        && !_comments.any((c) => c.commentId == commentId)) {
+      final (int? rootId, int? err) =
+          await _searchRepliesAcrossThreads(commentId, session);
+      if (session != _locateSession || !mounted) return;
+      if (rootId != null) {
+        key = _locateContext(commentId);
+      } else {
+        errCode = err;
+      }
+    }
+    if (session != _locateSession || !mounted) return;
+    if (key == null) {
+      // ④ 失败不静默，按失败类型区分文案
+      if (errCode == 403 || errCode == 429) {
+        _toast('操作频繁，请稍后再试');
+      } else {
+        _toast('暂时无法定位到该评论');
+      }
+      return;
+    }
     setState(() => _highlightCommentId = commentId);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = key!.currentContext;
@@ -287,26 +343,30 @@ class CommentSectionState extends State<CommentSection> {
   }
 
   /// 逐根评论展开拉全回复链查找目标子回复（v2.0.7 评论回复消息定位兜底）。
-  /// 命中返回其根评论 id；遍历完（含拉满所有回复分页）仍无 → null。
+  /// 返回 (命中根评论 id, 失败码)：rootId=null 表示查完未命中；
+  /// errCode != null 表示本轮因展开失败（403/429/超时/网络）提前终止——
+  /// 2026-12-23 闭环：失败必须终止整轮，禁止换根继续硬闯（请求风暴撞风控）。
   /// 每根循环调用 _expandReplies 按 20 条/页拉到 loadedAll；防死循环保护：
   /// 页间已加载数无增长（total 口径异常/空页）即跳下一根。
-  Future<int?> _searchRepliesAcrossThreads(int commentId) async {
+  /// [session] 定位会话号：新一轮 scrollToComment 进入后旧循环立即失效。
+  Future<(int?, int?)> _searchRepliesAcrossThreads(int commentId, int session) async {
     for (final CloudComment parent in List.of(_comments)) {
       if (parent.replyCount <= 0) continue; // 无回复的根评论直接跳过
-      if (!mounted) return null;
+      if (!mounted || session != _locateSession) return (null, null);
       final _ReplyThread t = _threadOf(parent.commentId);
-      if (t.list.any((x) => x.commentId == commentId)) return parent.commentId;
+      if (t.list.any((x) => x.commentId == commentId)) return (parent.commentId, null);
       // 展开拉全：直到 loadedAll 或页间无新增（防御 total 口径异常死循环）
       int prev = -1;
       while (t.list.length < t.total && t.list.length != prev) {
         prev = t.list.length;
-        await _expandReplies(parent.commentId);
-        if (t.list.any((x) => x.commentId == commentId)) return parent.commentId;
-        if (!mounted) return null;
+        final int? err = await _expandReplies(parent.commentId);
+        if (err != null) return (null, err); // 本轮失败即终止，不硬闯
+        if (t.list.any((x) => x.commentId == commentId)) return (parent.commentId, null);
+        if (!mounted || session != _locateSession) return (null, null);
       }
-      if (t.list.any((x) => x.commentId == commentId)) return parent.commentId;
+      if (t.list.any((x) => x.commentId == commentId)) return (parent.commentId, null);
     }
-    return null;
+    return (null, null);
   }
 
   // ── 子评论展开/收起 ──────────────────────────────────────
@@ -326,9 +386,12 @@ class CommentSectionState extends State<CommentSection> {
   /// 页码必须按后端实际生效的每页 20 条推算。
   static const int _replyPageSize = 20; // 与后端 pageParams 钳制上限对齐
 
-  Future<void> _expandReplies(int rootId) async {
+  /// 返回 null = 成功（或 loading 在途无可拉取）；否则为失败码
+  /// （ApiException.code / -1=网络解析异常），供定位闭环区分 toast 文案
+  /// 并在 403/429 时终止整轮展开搜索（2026-12-23）。
+  Future<int?> _expandReplies(int rootId) async {
     final t = _threadOf(rootId);
-    if (t.loading) return;
+    if (t.loading) return null;
     t.loading = true;
     if (mounted) setState(() {}); // 按钮位置换转圈
     try {
@@ -336,15 +399,19 @@ class CommentSectionState extends State<CommentSection> {
       final int page = t.expanded ? (t.list.length / _replyPageSize).floor() + 1 : 1;
       final PagedComments r =
           await _api.fetchReplies(rootId, page: page, size: _replyPageSize);
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() {
         final known = t.list.map((x) => x.commentId).toSet();
         t.list.addAll(r.list.where((x) => !known.contains(x.commentId)));
         t.total = r.total;
         t.expanded = true;
       });
-    } on ApiException {
-      // 失败静默：按钮复原可重试（需求 15）
+      return null;
+    } on ApiException catch (e) {
+      // 失败静默：按钮复原可重试（需求 15）；失败码上抛给定位闭环分类
+      return e.code;
+    } catch (_) {
+      return -1; // 网络/解析异常
     } finally {
       t.loading = false;
       if (mounted) setState(() {});
@@ -909,7 +976,7 @@ class CommentSectionState extends State<CommentSection> {
         if (t.expanded && t.loadedAll) {
           _collapseReplies(rootId);
         } else {
-          _expandReplies(rootId);
+          unawaited(_expandReplies(rootId));
         }
       },
       child: Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: child),
