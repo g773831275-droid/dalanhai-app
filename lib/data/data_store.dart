@@ -187,6 +187,11 @@ class DataStore extends ChangeNotifier {
     _data.cloudMaxStreaks?.clear();
     _data.cloudTotals?.clear();
     _data.cloudTodayChecked?.clear();
+    // 2026-12-24 补漏：服务端日期戳与失败标记必须一并清——
+    // cloudToday 持久化残留（跨自然日）会让未登录态 todayStateOf 走「镜像过期」
+    // → 4 个自律岛全部显示「状态同步失败」；_checkinMirrorFail 残留同理
+    _data.cloudToday = null;
+    _checkinMirrorFail = false;
     _data.certificates.clear();
     _persist();
   }
