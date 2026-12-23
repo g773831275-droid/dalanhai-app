@@ -173,6 +173,45 @@ class CloudApi {
     }();
   }
 
+  // ── 2026-12-23 429 缓解：读接口短 TTL 缓存 + 在途合并（single-flight）──────
+  // 背景：消息中心「评论回复」连点同帖通知 → 每次点击重发 探针+详情×2+评论全分页
+  // +回复预热 ≈ 10~30 个读请求/次，快速连点即撞服务端 readRiskGate（120/min/IP）
+  // 403「请求过于频繁」。本层把「同一读请求 10s 内重复发起」合并为本地命中：
+  // ① TTL 命中直接返回缓存（连点同帖通知第 2 次起 ≈ 零网络请求）；
+  // ② 同 URL 在途请求共享同一 Future（single-flight，顺带吃掉详情页 init 双拉）。
+  // 范围：仅 GET 帖子详情 / 评论分页 / 子回复分页三族只读接口；
+  // 只缓存成功响应，403/429/404/401 一律不缓存（风控/错误语义不进缓存）。
+  // 写后一致性：createComment/点赞/删帖主动失效对应键；其余写操作本地已乐观
+  // 回写，TTL 10s 内计数字段短暂滞后可接受。
+  static const Duration _readCacheTtl = Duration(seconds: 10);
+  final Map<String, ({dynamic data, DateTime at})> _readCache =
+      <String, ({dynamic data, DateTime at})>{};
+  final Map<String, Future<dynamic>> _readInflight =
+      <String, Future<dynamic>>{};
+
+  Future<dynamic> _requestReadCached(String path, {Map<String, String>? query}) {
+    // 键含 '?' 分隔：/api/post/1247 与 /api/post/124 的前缀互不污染
+    final String key = '$path?${Uri(queryParameters: query ?? const {}).query}';
+    final hit = _readCache[key];
+    if (hit != null && DateTime.now().difference(hit.at) < _readCacheTtl) {
+      return Future<dynamic>.value(hit.data);
+    }
+    final inflight = _readInflight[key];
+    if (inflight != null) return inflight;
+    final task = _request('GET', path, query: query).then((dynamic data) {
+      _readCache[key] = (data: data, at: DateTime.now());
+      if (_readCache.length > 64) _readCache.remove(_readCache.keys.first); // 防膨胀
+      return data;
+    });
+    _readInflight[key] = task;
+    return task.whenComplete(() => _readInflight.remove(key));
+  }
+
+  /// 失效读缓存（写操作后调用；[pathPrefix] 按键前缀匹配，调用方自带边界符）
+  void invalidateReadCache(String pathPrefix) {
+    _readCache.removeWhere((k, _) => k.startsWith(pathPrefix));
+  }
+
   /// JWT AccessToken（Authorization: Bearer）
   String? token;
 
@@ -615,13 +654,13 @@ class CloudApi {
   /// 帖子详情（GET /api/post/:postId）。
   /// 不存在/被拉黑/未过审 → ApiException('帖子不存在', 404)
   Future<CloudPost> fetchPostDetail(int postId) async {
-    final data = await _request('GET', '/api/post/$postId') as Map<String, dynamic>;
+    final data = await _requestReadCached('/api/post/$postId') as Map<String, dynamic>;
     return CloudPost.fromJson(data);
   }
 
   /// 评论分页（GET /api/post/:postId/comments，时间正序）
   Future<PagedComments> fetchComments(int postId, {int page = 1, int size = 10}) async {
-    final data = await _request('GET', '/api/post/$postId/comments',
+    final data = await _requestReadCached('/api/post/$postId/comments',
         query: <String, String>{'page': '$page', 'size': '$size'}) as Map<String, dynamic>;
     return PagedComments.fromJson(data);
   }
@@ -629,6 +668,7 @@ class CloudApi {
   /// 点赞 / 取消点赞（POST /api/post/:postId/like，幂等 toggle）
   Future<LikeResult> toggleLike(int postId) async {
     final data = await _request('POST', '/api/post/$postId/like') as Map<String, dynamic>;
+    invalidateReadCache('/api/post/$postId?'); // likeCount 口径随写失效
     return LikeResult.fromJson(data);
   }
 
@@ -678,6 +718,9 @@ class CloudApi {
           'replyToCommentId': ?replyToCommentId,
           if (atUserIds.isNotEmpty) 'atUserIds': atUserIds,
         }) as Map<String, dynamic>;
+    // 写后失效：新评论不影响详情缓存里的评论数口径（10s TTL 兜底）
+    invalidateReadCache('/api/post/$postId?');
+    invalidateReadCache('/api/post/$postId/comments');
     return (
       comment: CloudComment.fromJson(data['comment'] as Map<String, dynamic>),
       commentCount: (data['commentCount'] as num?)?.toInt() ?? 0,
@@ -689,6 +732,8 @@ class CloudApi {
   /// 删除日志（DELETE /api/posts/:postId，仅作者；后端级联清评论/点赞/举报）
   Future<void> deletePost(int postId) async {
     await _request('DELETE', '/api/posts/$postId');
+    invalidateReadCache('/api/post/$postId?');
+    invalidateReadCache('/api/post/$postId/comments');
   }
 
   /// v2.9.8 置顶/取消置顶（PATCH /api/posts/:postId/top，仅作者；
@@ -709,7 +754,7 @@ class CloudApi {
 
   /// 子评论分页（GET /api/comments/:commentId/replies，时间正序）
   Future<PagedComments> fetchReplies(int commentId, {int page = 1, int size = 10}) async {
-    final data = await _request('GET', '/api/comments/$commentId/replies',
+    final data = await _requestReadCached('/api/comments/$commentId/replies',
         query: <String, String>{'page': '$page', 'size': '$size'}) as Map<String, dynamic>;
     return PagedComments.fromJson(data);
   }
