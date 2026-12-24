@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../pages/user_profile_page.dart';
+import '../services/chat_link_util.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../services/session_store.dart';
@@ -86,6 +87,9 @@ class CommentSectionState extends State<CommentSection> {
   // @用户点击：recognizer 按 @名 缓存复用（跨 rebuild 保持同一实例，
   // 避免 rebuild 中途 dispose 打断进行中的手势）；State 销毁统一释放
   final Map<String, TapGestureRecognizer> _mentionTaps = <String, TapGestureRecognizer>{};
+
+  /// v2.9.20 评论外链：recognizer 按链接缓存复用（与 _mentionTaps 同模式）
+  final Map<String, TapGestureRecognizer> _linkTaps = <String, TapGestureRecognizer>{};
   String? _pressedMention; // 当前按压中的 @名（不含 @）→ 按压态半透明
 
   bool get _isLoggedIn => SessionStore.instance.hasToken;
@@ -630,12 +634,41 @@ class CommentSectionState extends State<CommentSection> {
   /// 评论正文：用户手敲的 @昵称 蓝色高亮【可点击 → 跳转该用户主页】；
   /// 点击时经 @用户搜索接口按昵称精确解析 uid（后端评论 atUserIds 无昵称映射，
   /// 位置对齐不可靠）；按压中半透明反馈。非 @ 文本保持原样不可点击。
+  /// v2.9.20 外链识别（与正文 MentionText 同口径）：URL 段优先切出，
+  /// URL 之间的普通文本内再切 @段；链接轻点 → 白名单直开/非白名单风险提示弹窗。
+  /// 复制逻辑不变：评论区仍为整条复制（无选区，不影响划词）。
   List<InlineSpan> _buildContentSpans(String content) {
     final spans = <InlineSpan>[];
     final regex = RegExp(r'@[^@\s，。！？；、]+');
+    var cursor = 0;
+    for (final RegExpMatch m in kUrlPattern.allMatches(content)) {
+      final link = trimTrailingPunctuation(m.group(0)!);
+      final linkEnd = m.start + link.length;
+      if (m.start > cursor) {
+        _buildMentionSpans(spans, content.substring(cursor, m.start), regex);
+      }
+      spans.add(TextSpan(
+        text: link,
+        style: const TextStyle(
+          color: Color(0xFF1668DC), // 与正文/群聊同款链接蓝
+          fontSize: 13,
+          height: 1.4,
+          decoration: TextDecoration.underline,
+        ),
+        recognizer: _linkRecognizerOf(link),
+      ));
+      cursor = linkEnd;
+    }
+    if (cursor < content.length) {
+      _buildMentionSpans(spans, content.substring(cursor), regex);
+    }
+    return spans;
+  }
+
+  void _buildMentionSpans(List<InlineSpan> spans, String seg, RegExp regex) {
     var last = 0;
-    for (final m in regex.allMatches(content)) {
-      if (m.start > last) spans.add(_plainSpan(content.substring(last, m.start)));
+    for (final m in regex.allMatches(seg)) {
+      if (m.start > last) spans.add(_plainSpan(seg.substring(last, m.start)));
       final text = m.group(0)!; // 含 @ 前缀
       final name = text.substring(1);
       final pressed = _pressedMention == name;
@@ -650,8 +683,15 @@ class CommentSectionState extends State<CommentSection> {
       ));
       last = m.end;
     }
-    if (last < content.length) spans.add(_plainSpan(content.substring(last)));
-    return spans;
+    if (last < seg.length) spans.add(_plainSpan(seg.substring(last)));
+  }
+
+  TapGestureRecognizer _linkRecognizerOf(String url) {
+    return _linkTaps.putIfAbsent(url, () {
+      final r = TapGestureRecognizer();
+      r.onTap = () => openExternalLink(context, url);
+      return r;
+    });
   }
 
   InlineSpan _plainSpan(String s) => TextSpan(
@@ -708,6 +748,10 @@ class CommentSectionState extends State<CommentSection> {
       r.dispose();
     }
     _mentionTaps.clear();
+    for (final r in _linkTaps.values) {
+      r.dispose();
+    }
+    _linkTaps.clear();
     super.dispose();
   }
 
