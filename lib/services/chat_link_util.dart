@@ -41,7 +41,7 @@ final RegExp kUrlPattern =
     RegExp(r'https?://[^\s<>"，。！？；：、）】」》]+');
 
 /// 剥掉尾部的英文标点/括号（URL 本体不含这些结尾）
-String _trimTrailingPunctuation(String u) {
+String trimTrailingPunctuation(String u) {
   while (u.isNotEmpty && ')]}>,.;!?\u2019\u201d'.contains(u[u.length - 1])) {
     // 右括号仅在前面存在配对左括号时保留——简单策略：一律剥除尾括号
     u = u.substring(0, u.length - 1);
@@ -136,7 +136,7 @@ class _LinkifiedTextState extends State<LinkifiedText> {
     final List<TextSpan> spans = <TextSpan>[];
     int cursor = 0;
     for (final RegExpMatch m in kUrlPattern.allMatches(raw)) {
-      final String link = _trimTrailingPunctuation(m.group(0)!);
+      final String link = trimTrailingPunctuation(m.group(0)!);
       final int linkEnd = m.start + link.length;
       if (m.start > cursor) {
         spans.add(TextSpan(text: raw.substring(cursor, m.start)));
