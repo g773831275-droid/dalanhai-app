@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/data_store_provider.dart';
@@ -16,6 +18,13 @@ import '../pages/notification_list_page.dart';
 /// 闹市 Tab — 消息中心横向快捷入口（v2.9.9）+ 岛屿社群 + 同好酒馆
 /// 入口栏仅登录态渲染（未登录整体隐藏）；未读角标实时同步 4 类互动通知，
 /// 私信角标 = 会话列表未读总和。岛屿社群/同好酒馆原有列表逻辑零改动。
+///
+/// v3.x 角标聚合轮询（不做 WebSocket 的低风险增量）：
+/// - 角标统一走 GET /api/user/badge 单接口（5 类通知 + 私信 + 各群未读）
+/// - Tab 存活期间 30s 轮询一次，**只更新红点**，不刷新社群列表预览/时间
+/// - App 退后台停轮询，回前台立即拉一次并恢复
+/// - 轮询失败静默，保留旧角标数字
+/// - 社群列表主体仅在进入页面 / 下拉刷新 / 子页返回时更新
 class BazaarTab extends StatefulWidget {
   const BazaarTab({super.key});
 
@@ -23,20 +32,73 @@ class BazaarTab extends StatefulWidget {
   State<BazaarTab> createState() => _BazaarTabState();
 }
 
-class _BazaarTabState extends State<BazaarTab> {
+class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
   final CloudApi _api = CloudApi.instance;
   DataStore? _boundStore;
   CloudUnreadCounts _unread = const CloudUnreadCounts();
   int _dmUnread = 0;
   List<CloudGroupEntry>? _cloudGroups; // 登录态云端群列表（含未读/最新消息）；null=未登录降级 seed
+  Timer? _badgePoll; // 30s 角标轮询（只更红点不动列表）
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshUnread();
+    _startBadgePoll();
     // v2.9.13 bug1a：私信未读改由 DmNotifyService 全局轮询广播（20s 一跳，
     // 不再依赖本 Tab 重进刷新）；notifier 变化即时联动角标
     DmNotifyService.instance.dmUnread.addListener(_onDmUnread);
+  }
+
+  // ── 角标轮询（v3.x）：后台停 / 前台恢复并立即拉一次 ──
+  void _startBadgePoll() {
+    _badgePoll ??= Timer.periodic(const Duration(seconds: 30), (_) => _pollBadges());
+  }
+
+  void _stopBadgePoll() {
+    _badgePoll?.cancel();
+    _badgePoll = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (mounted) _pollBadges(); // 回前台立即刷新角标
+      _startBadgePoll();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _stopBadgePoll();
+    }
+  }
+
+  /// 30s 轮询：badge 单接口 → 更新 5 卡 + 私信 + 各群条目红点。
+  /// 不拉 /api/group/list——预览文案/时间在停留期间不自动变动。
+  Future<void> _pollBadges() async {
+    if (!SessionStore.instance.hasToken) return;
+    try {
+      final badge = await _api.fetchBadgeSummary();
+      if (!mounted) return;
+      setState(() {
+        _unread = CloudUnreadCounts(
+          likePost: badge.likePost,
+          likeComment: badge.likeComment,
+          reply: badge.reply,
+          mention: badge.mention,
+          comment: badge.comment,
+        );
+        _dmUnread = badge.dmTotal;
+        final groups = _cloudGroups;
+        if (groups != null) {
+          _cloudGroups = groups
+              .map((g) => g.withUnread(badge.groupUnread[g.groupId] ?? g.unread))
+              .toList();
+        }
+      });
+    } on ApiException {
+      // 静默：保留旧角标，下轮重试
+    } catch (_) {
+      // 非预期异常同样静默（轮询不弹窗）
+    }
   }
 
   void _onDmUnread() {
@@ -58,6 +120,8 @@ class _BazaarTabState extends State<BazaarTab> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _badgePoll?.cancel();
     _boundStore?.removeListener(_onStoreChanged);
     DmNotifyService.instance.dmUnread.removeListener(_onDmUnread);
     super.dispose();
@@ -67,28 +131,42 @@ class _BazaarTabState extends State<BazaarTab> {
     if (mounted) _refreshUnread();
   }
 
+  /// 全量刷新：badge 聚合（全部角标）+ 群列表（预览/最新消息/成员数）。
+  /// 触发点：进入页面 / 登录态变化 / 下拉刷新 / 子页（群聊/通知/私信）返回。
+  /// badge 成功而列表拉取失败 → 旧列表保留，仅映射更新红点（不清空）。
   Future<void> _refreshUnread() async {
     if (!SessionStore.instance.hasToken) {
       if (mounted) setState(() => _cloudGroups = null);
       return; // 未登录不发请求（群列表降级 seed 渲染）
     }
     try {
-      final counts = await _api.fetchUnreadCounts();
-      // 私信未读由 DmNotifyService 全局轮询广播（_onDmUnread），此处不再重复拉会话列表
-      if (DmNotifyService.instance.dmUnread.value != _dmUnread) {
-        _dmUnread = DmNotifyService.instance.dmUnread.value;
-      }
+      final badge = await _api.fetchBadgeSummary();
       List<CloudGroupEntry>? groups;
       try {
-        groups = await _api.fetchGroups(); // 群列表数据源（未读角标/最新消息）
+        groups = await _api.fetchGroups(); // 社群列表数据源（预览/未读/最新消息）
       } on ApiException {
-        // 群列表拉取失败降级 seed 渲染
+        // 列表拉取失败降级：保留旧列表，badge 角标照常生效
       }
       if (!mounted) return;
-      setState(() => _unread = counts);
-      if (mounted) setState(() => _cloudGroups = groups);
+      setState(() {
+        _unread = CloudUnreadCounts(
+          likePost: badge.likePost,
+          likeComment: badge.likeComment,
+          reply: badge.reply,
+          mention: badge.mention,
+          comment: badge.comment,
+        );
+        _dmUnread = badge.dmTotal;
+        if (groups != null) {
+          _cloudGroups = groups;
+        } else {
+          _cloudGroups = _cloudGroups
+              ?.map((g) => g.withUnread(badge.groupUnread[g.groupId] ?? g.unread))
+              .toList();
+        }
+      });
     } on ApiException {
-      // 未读拉取失败静默（下次 store 通知再试）
+      // 角标拉取失败静默（下次 store 通知/下拉/轮询再试）
     }
   }
 
@@ -109,9 +187,15 @@ class _BazaarTabState extends State<BazaarTab> {
         ? null
         : groups.where((g) => g.cat == 'club').toList();
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 100),
-      child: Column(
+    // v3.x 下拉刷新：社群列表预览 + 全部角标一次同步更新（停留期间仅角标轮询，列表不自动变）
+    return RefreshIndicator(
+      color: AppColors.gold,
+      backgroundColor: AppColors.cardSolid,
+      onRefresh: _refreshUnread,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(), // 内容不满屏也允许下拉
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 100),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // ── v2.9.9 消息中心横向快捷入口（未登录整体隐藏，不渲染）──
@@ -157,6 +241,7 @@ class _BazaarTabState extends State<BazaarTab> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

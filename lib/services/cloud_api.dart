@@ -1233,6 +1233,13 @@ class CloudApi {
 
   // ── v2.9.9 消息中心（4 类互动通知 + 私信）─────────────────
 
+  /// v3.x 闹市角标聚合（GET /api/user/badge）：5 类通知 + 私信 + 各群未读一次返回。
+  /// 供 30~60s 低频轮询与下拉刷新，替代多接口分散拉取。
+  Future<CloudBadgeSummary> fetchBadgeSummary() async {
+    final data = await _request('GET', '/api/user/badge') as Map<String, dynamic>;
+    return CloudBadgeSummary.fromJson(data);
+  }
+
   /// 4 类消息未读数（GET /api/user/notifications/unread）
   Future<CloudUnreadCounts> fetchUnreadCounts() async {
     final data = await _request('GET', '/api/user/notifications/unread') as Map<String, dynamic>;

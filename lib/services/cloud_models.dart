@@ -1091,6 +1091,55 @@ class CloudGroupEntry {
   final String lastContent;
   final int? lastAt;
   final int unread;
+
+  /// v3.x 角标轮询专用：仅替换未读数（预览文案/时间/成员数原样保留——
+  /// 轮询只更红点不动列表，社群摘要只在进入页面与下拉刷新时更新）
+  CloudGroupEntry withUnread(int newUnread) => CloudGroupEntry(
+        groupId: groupId,
+        groupName: groupName,
+        groupType: groupType,
+        tags: tags,
+        avatar: avatar,
+        memberCount: memberCount,
+        lastContent: lastContent,
+        lastAt: lastAt,
+        unread: newUnread,
+      );
+}
+
+/// 闹市角标聚合（GET /api/user/badge，v3.x）
+/// 5 类通知未读 + 私信未读总数 + 各群未读；供 30~60s 低频轮询一次拉全。
+class CloudBadgeSummary {
+  const CloudBadgeSummary({
+    required this.likePost,
+    required this.likeComment,
+    required this.reply,
+    required this.mention,
+    required this.comment,
+    required this.dmTotal,
+    required this.groupUnread,
+  });
+
+  factory CloudBadgeSummary.fromJson(Map<String, dynamic> j) => CloudBadgeSummary(
+        likePost: (j['like_post'] as num?)?.toInt() ?? 0,
+        likeComment: (j['like_comment'] as num?)?.toInt() ?? 0,
+        reply: (j['reply'] as num?)?.toInt() ?? 0,
+        mention: (j['mention'] as num?)?.toInt() ?? 0,
+        comment: (j['comment'] as num?)?.toInt() ?? 0,
+        dmTotal: (j['dmTotal'] as num?)?.toInt() ?? 0,
+        groupUnread: (j['groups'] as Map<String, dynamic>?)?.map(
+              (k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0),
+            ) ??
+            const <String, int>{},
+      );
+
+  final int likePost;
+  final int likeComment;
+  final int reply;
+  final int mention;
+  final int comment;
+  final int dmTotal;
+  final Map<String, int> groupUnread;
 }
 
 /// 群详情（GET /api/group/:groupId/info）
