@@ -4,6 +4,7 @@ import '../pages/cloud_post_detail_page.dart';
 import '../services/cloud_feed.dart';
 import '../services/cloud_models.dart';
 import '../theme/colors.dart';
+import '../utils/format_count.dart';
 import 'hit_test_area.dart';
 import 'image_viewer.dart';
 import 'mention_text.dart';
@@ -219,7 +220,7 @@ class CloudPostCard extends StatelessWidget {
                                     ),
                                     const SizedBox(width: 2),
                                     Text(
-                                      '${post.likeCount}',
+                                      formatCompactCount(post.likeCount),
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: post.liked ? AppColors.coral : AppColors.textTertiary,

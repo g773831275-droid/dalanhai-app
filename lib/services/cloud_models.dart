@@ -683,6 +683,7 @@ class CloudUserProfile {
           followers: followers,
           totalCheckins: stats.totalCheckins,
           maxStreak: stats.maxStreak,
+          likesReceived: stats.likesReceived,
         ),
         certificates: certificates,
       );
@@ -701,6 +702,7 @@ class CloudProfileStats {
     this.followers = 0,
     this.totalCheckins = 0,
     this.maxStreak = 0,
+    this.likesReceived = 0,
   });
 
   factory CloudProfileStats.fromJson(Map<String, dynamic> j) => CloudProfileStats(
@@ -709,6 +711,8 @@ class CloudProfileStats {
         followers: (j['followers'] as num?)?.toInt() ?? 0,
         totalCheckins: (j['totalCheckins'] as num?)?.toInt() ?? 0,
         maxStreak: (j['maxStreak'] as num?)?.toInt() ?? 0,
+        // v2.9.20 历史累计获赞：旧版本接口无此字段 → ?? 0 兜底，不崩溃
+        likesReceived: (j['likesReceived'] as num?)?.toInt() ?? 0,
       );
 
   final int posts; // 航海日志数
@@ -716,6 +720,7 @@ class CloudProfileStats {
   final int followers;
   final int totalCheckins; // 累计打卡
   final int maxStreak; // 最长连续登岛
+  final int likesReceived; // 日志获赞（历史累计；原始整数，展示层统一 formatCompactCount）
 }
 
 /// 征服证书（后端按打卡数据计算：单岛最长连续 ≥21 天）

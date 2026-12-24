@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import '../theme/colors.dart';
+import '../utils/format_count.dart';
 import '../theme/typography.dart';
 import '../data/data_store_provider.dart';
 import '../data/seed_data.dart';
@@ -148,7 +149,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                 Icon(p.liked ? Icons.favorite : Icons.favorite_border,
                                   size: 20, color: p.liked ? AppColors.coral : AppColors.sub),
                                 const SizedBox(width: 4),
-                                Text('${p.likes}', style: TextStyle(color: p.liked ? AppColors.coral : AppColors.textTertiary)),
+                                Text(formatCompactCount(p.likes), style: TextStyle(color: p.liked ? AppColors.coral : AppColors.textTertiary)),
                               ]),
                             ),
                             if (!isMine) ...[

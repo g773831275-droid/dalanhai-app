@@ -68,4 +68,54 @@ void main() {
     expect(store.todayStateOf('iron'), isNot(TodayCheckState.fail),
         reason: '登出清镜像后 fail 标记不得残留到未登录态');
   });
+
+  test('时钟漂移回归：服务端镜像日期 ≥ 设备日期时信任镜像，不误报同步失败', () async {
+    // 2026-12-24 真机实锤：设备时钟超前（快照恢复/时区漂移），cloudToday(服务端
+    // 今天) < 设备算出的"今天" → 旧判定恒 fail 且回填无法自愈。修复后只有
+    // 镜像明确落后（cloudToday < 设备今天）才判状态未知。
+    SharedPreferences.setMockInitialValues({});
+    final store = DataStore();
+    await store.load();
+
+    final today = logic.shanghaiTodayStr();
+    final tomorrow =
+        logic.dateStr(DateTime.parse(today).add(const Duration(days: 1)));
+    // 模拟设备时钟慢一天：服务端日期(tomorrow) > 设备今天(today)
+    store.syncIslandCheckins(
+      'mind',
+      [tomorrow],
+      todayChecked: false,
+      serverToday: tomorrow,
+    );
+    expect(store.todayStateOf('mind'), isNot(TodayCheckState.fail),
+        reason: '服务端日期超前于设备日期时必须信任服务端镜像（真源在服务端）');
+
+    // 模拟设备时钟快一天：cloudToday=服务端今天，设备"今天"已是明天。
+    // 测试机时钟正常时此场景=正常 fresh 镜像，同样不得 fail。
+    store.syncIslandCheckins(
+      'breath',
+      [today],
+      todayChecked: true,
+      serverToday: today,
+    );
+    expect(store.todayStateOf('breath'), TodayCheckState.checked,
+        reason: '镜像与设备今天一致时走信任分支显示真值');
+  });
+
+  test('镜像明确落后于设备今天仍判过期（真跨自然日口径不回归）', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DataStore();
+    await store.load();
+    final today = logic.shanghaiTodayStr();
+    final yesterday =
+        logic.dateStr(DateTime.parse(today).subtract(const Duration(days: 1)));
+    store.syncIslandCheckins(
+      'mind',
+      [yesterday],
+      todayChecked: false,
+      serverToday: yesterday,
+    );
+    expect(store.todayStateOf('mind'), TodayCheckState.fail,
+        reason: 'cloudToday 落后于今天=跨自然日未回填，状态未知口径保持');
+  });
 }

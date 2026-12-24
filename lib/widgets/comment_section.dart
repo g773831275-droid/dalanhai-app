@@ -11,6 +11,7 @@ import '../services/cloud_models.dart';
 import '../services/session_store.dart';
 import '../theme/colors.dart';
 import '../theme/typography.dart';
+import '../utils/format_count.dart';
 import 'hit_test_area.dart';
 import 'user_avatar.dart';
 
@@ -822,7 +823,7 @@ class CommentSectionState extends State<CommentSection> {
           child: Row(children: [
             Text(c.liked ? '❤️' : '🤍', style: const TextStyle(fontSize: 13)),
             const SizedBox(width: 3),
-            Text('${c.likeCount}',
+            Text(formatCompactCount(c.likeCount),
                 style: TextStyle(
                     color: c.liked ? AppColors.coral : AppColors.textTertiary, fontSize: 11)),
           ]),

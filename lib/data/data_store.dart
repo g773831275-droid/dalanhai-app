@@ -50,23 +50,27 @@ class DataStore extends ChangeNotifier {
   }
 
   /// 今日打卡状态。判定顺序：
-  /// ① 回填中 → loading；② 回填失败 → fail；③ 服务端 todayChecked 镜像（fresh）→ 真值；
-  /// ④ 镜像过期（cloudToday ≠ 上海今天）→ fail；⑤ 无云端镜像（未登录/纯本地）→ 本地当天记录。
+  /// ① 回填中 → loading；② 回填失败 → fail；③ 服务端 todayChecked 镜像 → 真值；
+  /// ④ 镜像落后（cloudToday < 设备上海今天）→ fail；⑤ 无云端镜像 → 本地当天记录。
+  /// 2026-12-24 时钟漂移修复：cloudToday 是服务端日期，设备时钟超前/漂移时
+  /// （cloudToday ≥ 设备今天）不得判过期——真源在服务端，信任镜像并按服务端
+  /// 日期取值；只有镜像明确落后于今天（跨自然日未回填）才算状态未知。
   TodayCheckState todayStateOf(String islandId) {
     if (_checkinMirrorLoading) return TodayCheckState.loading;
     if (_checkinMirrorFail) return TodayCheckState.fail;
     final st = _data.cloudToday;
     final sh = logic.shanghaiTodayStr();
     if (st != null && st.isNotEmpty) {
-      if (st == sh) {
-        final v = _data.cloudTodayChecked?[islandId];
+      final v = _data.cloudTodayChecked?[islandId];
+      if (st.compareTo(sh) >= 0) {
+        // 服务端镜像 fresh（或设备时钟漂移导致服务端日期 ≥ 设备今天）→ 信任镜像
         if (v != null) return v ? TodayCheckState.checked : TodayCheckState.unchecked;
         // 今日已回填但缺该岛 todayChecked（旧版本回填残留）→ 以服务端日期镜像判断
-        return checkinsOf(islandId).contains(sh)
+        return checkinsOf(islandId).contains(st)
             ? TodayCheckState.checked
             : TodayCheckState.unchecked;
       }
-      return TodayCheckState.fail; // 镜像过期：跨自然日未回填/同步失败，状态未知
+      return TodayCheckState.fail; // 镜像落后于今天：跨自然日未回填/同步失败，状态未知
     }
     // 无云端镜像（未登录/纯本地模式）：本地当天打卡记录（登录闸口在打卡链路内）
     return logic.isCheckedToday(checkinsOf(islandId))

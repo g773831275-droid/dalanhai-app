@@ -6,13 +6,14 @@ import '../data/models.dart';
 import '../pages/supporter_letter_page.dart';
 import '../services/cloud_models.dart';
 import '../theme/colors.dart';
+import '../utils/format_count.dart';
 
 /// 个人主页公共区块（v2.9.6）—— 他人主页与船长页共用，
 /// 保证「数据统计栏 / 征服证书专区 / 区块标题」样式绝对一致。
 ///
-/// 统计栏（需求二.3/三.2，两行排版）：
-///   航海日志：N｜关注：N｜粉丝：N
-///   累计打卡：N｜最长连续登岛：N
+/// 统计栏（v2.9.20 改版，两行排版，数字统一 formatCompactCount 抖音缩写）：
+///   日志获赞：N｜关注：N｜粉丝：N
+///   航海日志：N｜累计打卡：N｜最长连续登岛：N
 /// 关注/粉丝数字可点击弹出对应列表（其余仅展示）。
 
 /// 区块标题（金色文字 + 两侧渐变线）
@@ -82,15 +83,15 @@ class ProfileStatsGrid extends StatelessWidget {
       child: Column(
         children: [
           Row(children: [
-            Expanded(child: _stat('${s.posts}', '航海日志')),
-            Expanded(child: _stat('${s.following}', '关注', onTap: onFollowingTap)),
-            Expanded(child: _stat('${s.followers}', '粉丝', onTap: onFollowersTap)),
+            Expanded(child: _stat(formatCompactCount(s.likesReceived), '日志获赞')),
+            Expanded(child: _stat(formatCompactCount(s.following), '关注', onTap: onFollowingTap)),
+            Expanded(child: _stat(formatCompactCount(s.followers), '粉丝', onTap: onFollowersTap)),
           ]),
           const SizedBox(height: 10),
           Row(children: [
-            Expanded(child: _stat('${s.totalCheckins}', '累计打卡')),
-            Expanded(child: _stat('${s.maxStreak}', '最长连续登岛')),
-            const Expanded(child: SizedBox.shrink()),
+            Expanded(child: _stat(formatCompactCount(s.posts), '航海日志')),
+            Expanded(child: _stat(formatCompactCount(s.totalCheckins), '累计打卡')),
+            Expanded(child: _stat(formatCompactCount(s.maxStreak), '最长连续登岛')),
           ]),
         ],
       ),

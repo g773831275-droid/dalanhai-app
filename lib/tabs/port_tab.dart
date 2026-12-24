@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import '../theme/colors.dart';
+import '../utils/format_count.dart';
 import '../data/models.dart';
 import '../data/data_store_provider.dart';
 import '../pages/cloud_post_detail_page.dart';
@@ -520,7 +521,7 @@ class _PostCard extends StatelessWidget {
                       ),
                       // 点赞
                       Text(
-                        '♥ ${post.likes}',
+                        '♥ ${formatCompactCount(post.likes)}',
                         style: TextStyle(
                           fontSize: 11,
                           color: post.liked ? AppColors.coral : AppColors.gold,
@@ -951,7 +952,7 @@ class _CloudCard extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 2),
                                   Text(
-                                    '${post.likeCount}',
+                                    formatCompactCount(post.likeCount),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: post.liked ? AppColors.coral : AppColors.textTertiary,

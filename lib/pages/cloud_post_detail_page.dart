@@ -11,6 +11,7 @@ import '../services/session_store.dart';
 import '../services/social_state.dart';
 import '../theme/colors.dart';
 import '../theme/typography.dart';
+import '../utils/format_count.dart';
 import '../widgets/at_user_picker.dart';
 import '../widgets/comment_section.dart';
 import '../widgets/image_viewer.dart';
@@ -625,7 +626,8 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
                     const SizedBox(height: 16),
                     if (_post.content.isNotEmpty)
                       MentionText(text: _post.content,
-                          style: AppTypography.body.copyWith(fontSize: 15, height: 1.7)),
+                          style: AppTypography.body.copyWith(fontSize: 15, height: 1.7),
+                          selectable: true), // v2.9.20 正文划词复制（X 推文同款）；卡片预览仍不可选
                     if (_post.tags.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Wrap(
@@ -672,7 +674,7 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
                             color: _post.liked ? AppColors.coral : AppColors.sub,
                           ),
                           const SizedBox(width: 4),
-                          Text('${_post.likeCount}',
+                          Text(formatCompactCount(_post.likeCount),
                               style: TextStyle(
                                   color: _post.liked ? AppColors.coral : AppColors.textTertiary)),
                         ]),
