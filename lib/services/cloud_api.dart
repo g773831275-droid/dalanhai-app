@@ -1326,10 +1326,12 @@ class CloudApi {
 
   /// 群历史消息分页（GET /api/group/:groupId/msg）
   /// 进群不带 lastMsgId → 最新 [limit] 条；上拉历史带 lastMsgId → 更早 limit 条
+  /// v3.x gap 修复：带 sinceMsgId → msg_id > since 的增量段（时间正序），轮询补断层用
   Future<List<CloudGroupMessage>> fetchGroupMessages(String groupId,
-      {int? lastMsgId, int limit = 20}) async {
+      {int? lastMsgId, int? sinceMsgId, int limit = 20}) async {
     final query = <String, String>{'limit': '$limit'};
     if (lastMsgId != null) query['last_msg_id'] = '$lastMsgId';
+    if (sinceMsgId != null) query['since_msg_id'] = '$sinceMsgId';
     final data =
         await _request('GET', '/api/group/$groupId/msg', query: query) as Map<String, dynamic>;
     final list = (data['list'] as List<dynamic>?) ?? const [];

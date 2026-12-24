@@ -128,6 +128,21 @@ class GroupMessageDb {
     return (v is num) ? v.toInt() : null;
   }
 
+  /// v3.x gap 修复：本地最大 msg_id（>0；空表返回 null）——轮询增量拉新的
+  /// since 游标真源。读 messages 表 MAX 而非 group_meta.last_msg_id：
+  /// upsertAll 写的是「本批最大」，上拉历史批次会把它覆盖变小。
+  /// 杀后台重进后从本地库恢复水位，断线堆积 >limit 条也能按游标补齐。
+  Future<int?> maxMsgId(int uid, String groupId) async {
+    if (uid <= 0) return null;
+    final Database db = await _open(uid);
+    final List<Map<String, Object?>> r = await db.rawQuery(
+      'SELECT MAX(msg_id) AS m FROM messages WHERE group_id = ? AND msg_id > 0',
+      <Object>[groupId],
+    );
+    final Object? v = r.isEmpty ? null : r.first['m'];
+    return (v is num) ? v.toInt() : null;
+  }
+
   /// 批量 upsert（INSERT OR REPLACE，已存在则跳过性覆盖，不产生重复），
   /// 并顺手维护 group_meta 水位（last_msg_id/last_content/last_at/updated_at）。
   Future<void> upsertAll(int uid, List<CloudGroupMessage> msgs) async {

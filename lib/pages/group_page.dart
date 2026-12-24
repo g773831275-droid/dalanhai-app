@@ -74,6 +74,9 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
   bool _pickingImage = false;
   int _pollSeq = 0;
   Timer? _poll;
+  // v3.x gap 修复：增量拉新单次轮询最大续拉轮数（50/批 × 20 轮 = 单次最多补 1000 条，
+  // 防极端堆积时轮询失控；超出部分下轮轮询继续追）
+  static const int _gapSyncMaxRounds = 20;
   // v2.9.16 图片消息：tempId(负数) → 已压缩待发图（重试用）；失败态不落库（重进即失）
   final Map<int, ChatImagePrepared> _pendingImg = {};
 
@@ -620,52 +623,83 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 10s 轮询：拉最新 20 条 → 按msg_id upsert 进本地库 → 合并尾部新消息
-  /// （无 WebSocket，第一版轮询；轮询失败静默保留本地数据不清空）
+  /// 轮询拉新（v3.x gap 修复：按 msg_id 增量，替代原「恒拉最新 20 条」）
+  ///
+  /// - 游标真源 = 本地库 MAX(msg_id)（杀后台重进天然恢复，断线堆积 >limit 也按游标补齐）
+  /// - 无本地数据（首次进群/缓存清空）→ 不带游标拉最新 20 条初始化（沿用 _reachedEnd 矫正）
+  /// - 有水位 → 带 since_msg_id 增量拉（50/批），满页循环续拉直至追平（轮数上限保护）
+  /// - 请求失败静默且不更新游标；无新消息不处理；上拉历史/去重逻辑零改动
   Future<void> _pollNew() async {
     _pollSeq++;
     final seq = _pollSeq;
+    bool gotFresh = false;
     try {
-      final latest = await _api.fetchGroupMessages(widget.groupId);
+      final watermark = _myUid > 0
+          ? await GroupMessageDb.instance.maxMsgId(_myUid, widget.groupId)
+          : null;
       if (!mounted || seq != _pollSeq) return;
-      if (mounted) setState(() => _loading = false); // 后台首拉完成
-      // v2.9.18 修复：以服务端真值矫正 _reachedEnd——新装首启本地库为空时
-      // _loadInitial 会把 _reachedEnd 种成 true（0<20），上拉被拦死到
-      // 重进/重启才自愈（2026-12-10 清心岛/早睡岛双端实证）。首拉成功且
-      // 满页即证明群里不止一页消息，解除拦截；不足一页则确实到头。
-      if (latest.length >= 20 && _reachedEnd) {
-        _reachedEnd = false;
-      }
-      // 落库（INSERT OR REPLACE，本地已有按 msg_id 覆盖不产生重复）
-      if (_myUid > 0) {
-        try {
-          await GroupMessageDb.instance.upsertAll(_myUid, latest);
-        } catch (_) {
-          // 库异常不阻塞内存渲染
+
+      if (watermark == null) {
+        // 初始化分支：建基线（原逻辑：满页矫正 _reachedEnd——新装首启本地空时
+        // _loadInitial 种 true，首拉满页即证明群里不止一页，解除上拉拦截）
+        final latest = await _api.fetchGroupMessages(widget.groupId);
+        if (!mounted || seq != _pollSeq) return;
+        if (mounted) setState(() => _loading = false);
+        if (latest.length >= 20 && _reachedEnd) _reachedEnd = false;
+        gotFresh = await _mergePollBatch(latest);
+      } else {
+        // 增量分支：since 游标循环续拉，补断线/后台期间堆积的消息断层
+        var since = watermark;
+        var rounds = 0;
+        while (rounds < _gapSyncMaxRounds) {
+          final batch = await _api.fetchGroupMessages(widget.groupId,
+              sinceMsgId: since, limit: 50);
+          if (!mounted || seq != _pollSeq) return;
+          if (mounted) setState(() => _loading = false);
+          final got = await _mergePollBatch(batch);
+          gotFresh = gotFresh || got;
+          if (batch.length < 50) break; // 不满页 = 已追平服务端
+          final newMax = batch.last.msgId; // 服务端正序返回，末条即批内最大
+          if (newMax <= since) break; // 防御：无推进即止
+          since = newMax;
+          rounds++;
         }
       }
-      final known = _msgs.map((m) => m.msgId).toSet();
-      final fresh = latest
-          .where((m) =>
-              m.msgId > 0 &&
-              !known.contains(m.msgId) &&
-              !_hiddenIds.contains(m.msgId)) // 阶段4：隐藏项不合并，防复活
-          .toList();
-      if (fresh.isNotEmpty) {
-        // v2.9.14：合并后整体按 msg_id 重排——窗口下滑卷进来的旧消息归位，
-        // 不再尾部堆叠（去重靠 known set，排序在其后）
-        setState(() {
-          _msgs
-            ..addAll(fresh)
-            ..sort(_msgIdOrder);
-        });
-        _scrollToBottom();
-        _markRead(); // 页面在前台打开即已读
-      }
+      if (gotFresh) _markRead(); // 有新消息才标记已读（循环多批合并为一次）
     } on ApiException {
-      // 静默：断网/超时保留本地数据，不报错、不清空、不转圈
+      // 静默：断网/超时保留本地数据与游标不更新，不报错、不清空、不转圈
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// 轮询批次合并：落库 → 去重（known set + 隐藏表防复活）→ 按 msg_id 重排追加。
+  /// 返回是否有真正新增（供调用方决定是否 markRead）。
+  Future<bool> _mergePollBatch(List<CloudGroupMessage> batch) async {
+    if (batch.isEmpty) return false;
+    if (_myUid > 0) {
+      try {
+        // INSERT OR REPLACE，本地已有按 msg_id 覆盖不产生重复；水位随批维护
+        await GroupMessageDb.instance.upsertAll(_myUid, batch);
+      } catch (_) {
+        // 库异常不阻塞内存渲染
+      }
+    }
+    final known = _msgs.map((m) => m.msgId).toSet();
+    final fresh = batch
+        .where((m) =>
+            m.msgId > 0 &&
+            !known.contains(m.msgId) &&
+            !_hiddenIds.contains(m.msgId)) // 阶段4：隐藏项不合并，防复活
+        .toList();
+    if (fresh.isEmpty) return false;
+    // v2.9.14：合并后整体按 msg_id 重排——窗口下滑卷进来的旧消息归位，不尾部堆叠
+    setState(() {
+      _msgs
+        ..addAll(fresh)
+        ..sort(_msgIdOrder);
+    });
+    _scrollToBottom();
+    return true;
   }
 
   /// 乐观发送：本地即时渲染 → 回执成功替换临时条目并标记已读；失败 toast 回填
