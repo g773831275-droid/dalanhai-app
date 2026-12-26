@@ -11,6 +11,7 @@ import '../services/chat_image_service.dart';
 import '../services/chat_link_util.dart';
 import '../services/sticker_manifest.dart';
 import '../widgets/net_image.dart';
+import '../widgets/post_share_msg_card.dart';
 import '../services/media_sign_cache.dart';
 import '../services/image_save_service.dart';
 import '../data/group_message_db.dart';
@@ -1293,6 +1294,12 @@ class _MsgBubble extends StatelessWidget {
           );
         } else if (msg.msgType == 'sticker') {
           body = _StickerBody(msg: msg);
+        } else if (PostShareMsgCard.isPostShareText(msg.content)) {
+          // v3.x 帖子分享卡片：点击 → App 内打开帖子详情（长按复制仍由外层气泡承接）
+          body = PostShareMsgCard(
+            content: msg.content,
+            textColor: mine ? AppColors.goldBtnText : AppColors.ink,
+          );
         } else {
           // 阶段5：文本含 http/https → 链接蓝色可点（白名单直开/非白名单弹窗）
           final TextStyle base = TextStyle(

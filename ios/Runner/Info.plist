@@ -71,5 +71,17 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<!-- v3.x 帖子分享深度链接：grandblue://post/<id>（官网落地页唤起尝试用） -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.kaitengguan.dalanhai</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>grandblue</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

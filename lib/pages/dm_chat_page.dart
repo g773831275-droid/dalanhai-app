@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // Clipboard（v2.9.17 长按复制）
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/chat_link_util.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../widgets/keyboard_dismiss.dart';
+import '../widgets/post_share_msg_card.dart';
 import '../widgets/alert_toast.dart';
 import '../services/dm_notify_service.dart';
 import '../services/social_state.dart';
@@ -573,10 +575,26 @@ class _DmChatPageState extends State<DmChatPage> with WidgetsBindingObserver {
                       crossAxisAlignment: isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                       children: [
                         if (m.replyToMsgId != null) _buildBubbleQuoteBlock(m),
-                        Text(m.content,
-                            style: TextStyle(
+                        if (PostShareMsgCard.isPostShareText(m.content))
+                          // v3.x 帖子分享卡片：点击 → App 内打开帖子详情
+                          PostShareMsgCard(
+                            content: m.content,
+                            textColor: isMine ? AppColors.goldBtnText : AppColors.ink,
+                          )
+                        else if (kUrlPattern.hasMatch(m.content))
+                          // v3.x 对齐群聊：文本含链接 → 蓝色可点（帖子链接站内打开）
+                          LinkifiedText(
+                            text: m.content,
+                            baseStyle: TextStyle(
                                 color: isMine ? AppColors.goldBtnText : AppColors.ink,
-                                fontSize: 14, height: 1.4)),
+                                fontSize: 14, height: 1.4),
+                            onLinkTap: openExternalLink,
+                          )
+                        else
+                          Text(m.content,
+                              style: TextStyle(
+                                  color: isMine ? AppColors.goldBtnText : AppColors.ink,
+                                  fontSize: 14, height: 1.4)),
                       ],
                     ),
                   ),

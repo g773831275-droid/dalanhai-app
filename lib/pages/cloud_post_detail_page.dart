@@ -191,7 +191,7 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
     }
     showShareSheet(
       context,
-      postId: _post.postId,
+      post: _post,
       onGenerateImage: () {
         Navigator.of(context)
             .push(MaterialPageRoute(builder: (_) => ShareImagePreviewPage(post: _post)));
@@ -670,7 +670,7 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
                         onTap: _openShareSheet,
                         child: const Row(children: [
                           Icon(
-                            Icons.ios_share,
+                            Icons.redo,
                             size: 22,
                             color: AppColors.sub,
                           ),

@@ -83,6 +83,9 @@ dependencies:
   # iOS 仅需 NSPhotoLibraryAddUsageDescription；GalException 类型化错误
   gal: ^3.0.1
 
+  # v3.x 帖子分享深度链接：grandblue://post/<id> 冷启动/热启动接收
+  app_links: ^6.3.2
+
   # v2.9.13 bug1a：私信本地通知（前台横幅/后台通知；Android 13+ 需运行时权限）
   flutter_local_notifications: ^19.0.0
   cached_network_image_ce: ^4.13.2

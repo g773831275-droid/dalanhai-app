@@ -19,6 +19,7 @@ import 'pages/auth_page.dart';
 import 'pages/search_page.dart';
 import 'services/cloud_feed.dart'
     show kPortScrollTopSignal, kCloudFeedRefreshSignal, kCaptainScrollTopSignal, kCaptainRefreshSignal;
+import 'services/post_deep_link.dart';
 
 /// 全局 Tab 切换通道（登录成功等场景跨页跳转用：appTabIndex.value = 3 → 船长）
 final ValueNotifier<int> appTabIndex = ValueNotifier<int>(0);
@@ -55,6 +56,8 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this); // v2.9.20 活跃心跳生命周期钩子
     appTabIndex.addListener(_onAppTabIndexChanged);
     _checkForceUpdate(); // v2.9.13：启动远程版本检查（fail-open，命中弹不可关闭更新框）
+    // v3.x 帖子深度链接：grandblue://post/<id> 冷/热启动接收（落地页唤起）
+    PostDeepLinkHandler.instance.start(appNavigatorKey);
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,

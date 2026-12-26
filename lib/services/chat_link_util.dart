@@ -2,9 +2,17 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../pages/cloud_post_detail_page.dart';
+import '../services/cloud_api.dart';
+import '../services/cloud_models.dart';
+import '../widgets/alert_toast.dart';
+
 /// v2.9.16 阶段5 群聊外链识别：文本正则提取 http/https → 蓝色可点，
 /// 白名单主域（含子域）直接系统浏览器打开；非白名单先弹风险提示。
 /// 本期不做 link unfurling（不抓标题/封面，规避 SSRF 与反爬）。
+///
+/// v3.x 帖子分享链接拦截：`idalanhai.top/post/<id>` 不再出 App——
+/// 直接拉详情在站内打开（私信/群聊收到的帖子分享消息点击进详情的统一入口）。
 
 /// 白名单（主域匹配含子域；汽水音乐 share 域 qishui.douyin.com 已被 douyin.com
 /// 主域覆盖，显式列出便于后续单独调整）
@@ -58,10 +66,35 @@ bool isWhitelistedHost(String host) {
   return false;
 }
 
-/// 打开外链：白名单直开；非白名单先弹风险提示，确认后跳转
+/// 帖子分享链接正则（官网 post 路由，落地页/深度链接/消息卡片共用约定）
+final RegExp kPostLinkPattern = RegExp(r'https?://(?:www\.)?idalanhai\.top/post/(\d+)');
+
+/// 帖子链接 → App 内打开详情（拉取失败静默回落外链流程）。
+/// 返回 true = 已识别为帖子链接并处理；false = 非帖子链接。
+Future<bool> _openPostDetail(BuildContext context, String url) async {
+  final m = kPostLinkPattern.firstMatch(trimTrailingPunctuation(url));
+  if (m == null) return false;
+  final int? postId = int.tryParse(m.group(1)!);
+  if (postId == null || postId <= 0) return false;
+  try {
+    final CloudPost post =
+        await CloudApi.instance.fetchPostDetail(postId).timeout(const Duration(seconds: 12));
+    if (!context.mounted) return true;
+    Navigator.of(context, rootNavigator: true)
+        .push(MaterialPageRoute(builder: (_) => CloudPostDetailPage(post: post)));
+    return true;
+  } catch (_) {
+    if (context.mounted) showAlertToast(context, '帖子加载失败，请稍后重试');
+    return true; // 识别为帖子链接但不放行外链（避免落到外部浏览器）
+  }
+}
+
+/// 打开外链：帖子链接 → 站内详情；白名单直开；非白名单先弹风险提示，确认后跳转
 Future<void> openExternalLink(BuildContext context, String url) async {
   final Uri? uri = Uri.tryParse(url);
   if (uri == null || uri.host.isEmpty) return;
+  if (await _openPostDetail(context, url)) return;
+  if (!context.mounted) return;
   if (isWhitelistedHost(uri.host)) {
     await _launch(url);
     return;
