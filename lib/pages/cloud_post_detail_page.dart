@@ -16,8 +16,10 @@ import '../widgets/at_user_picker.dart';
 import '../widgets/comment_section.dart';
 import '../widgets/image_viewer.dart';
 import '../widgets/mention_text.dart';
+import '../widgets/share_sheet.dart';
 import '../widgets/social_dialogs.dart';
 import '../widgets/user_avatar.dart';
+import 'share_image_preview_page.dart';
 import 'user_profile_page.dart';
 
 /// 云端帖子详情页（v2.7 P0，对接 GET /api/post/:postId 全套交互）
@@ -178,6 +180,23 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
     } finally {
       _likeBusy = false;
     }
+  }
+
+  // ── v3.x 转发入口：唤起底部分享面板 ──
+  // 未登录沿用现有交互规则（同收藏的登录提示口径）；不改动点赞/收藏逻辑
+  void _openShareSheet() {
+    if (!SessionStore.instance.hasToken) {
+      _toast('请先登录后再转发航海日志');
+      return;
+    }
+    showShareSheet(
+      context,
+      postId: _post.postId,
+      onGenerateImage: () {
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => ShareImagePreviewPage(post: _post)));
+      },
+    );
   }
 
   // ── v2.9.20 收藏/取消收藏（独立于点赞，互不干扰）──
@@ -644,7 +663,20 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
                     // v2.9.20 顺序：收藏星标 → 点赞红心（不设评论按钮，评论直接看下方）
                     // 两个动作统一 48×48 固定热区（大厂规格：Material 最小触控 48dp；
                     // 图标统一 22 视觉等重，间距 24 清晰分隔）
+                    // v3.x：转发入口置于收藏星标左侧（线条 icon 同风格同热区），
+                    // 点击唤起底部分享面板（渠道占位 + 复制链接 + 生成分享图）
                     Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      _actionHitBox(
+                        onTap: _openShareSheet,
+                        child: const Row(children: [
+                          Icon(
+                            Icons.ios_share,
+                            size: 22,
+                            color: AppColors.sub,
+                          ),
+                        ]),
+                      ),
+                      const SizedBox(width: 24),
                       _actionHitBox(
                         onTap: _toggleFavorite,
                         child: Row(children: [
