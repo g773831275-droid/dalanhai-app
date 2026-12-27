@@ -46,7 +46,7 @@ class _NotificationListPageState extends State<NotificationListPage> {
       case 'comment':
         return '收到评论'; // v2.9.19 他人直接评论我的帖子
       default:
-        return '被@提及';
+        return '转发与@'; // v3.x：mention + forward（帖子被转发）合并入口
     }
   }
 
@@ -162,7 +162,9 @@ class _NotificationListPageState extends State<NotificationListPage> {
       case 'comment':
         return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '评论了你的航海日志');
       default:
-        return (actors.first.actorNickname ?? '船长${actors.first.actorId}', '在评论中提到了你');
+        // v3.x：mention 列表混排 forward（帖子被转发）——按条目自身 type 区分文案
+        return (actors.first.actorNickname ?? '船长${actors.first.actorId}',
+            actors.first.type == 'forward' ? '转发了你的航海日志' : '在评论中提到了你');
     }
   }
 

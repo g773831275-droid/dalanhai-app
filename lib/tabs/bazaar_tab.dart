@@ -318,7 +318,7 @@ class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
           // 评论回复（合并入口）：别人回复我的评论 + 别人评论我的帖子
           _entry('评论回复', _unread.reply + _unread.comment, _replyIcon, onTap: () => _openList('reply')),
           const SizedBox(width: 8),
-          _entry('被@提及', _unread.mention, _mentionIcon, onTap: () => _openList('mention')),
+          _entry('转发与@', _unread.mention, _mentionIcon, onTap: () => _openList('mention')),
           const SizedBox(width: 8),
           _entry('私信', _dmUnread, _dmIcon, onTap: _openDm),
         ],
