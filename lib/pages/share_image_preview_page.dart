@@ -206,7 +206,6 @@ class _ShareCard extends StatefulWidget {
 
 class _ShareCardState extends State<_ShareCard> {
   String? _mediaUrl;
-  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -225,7 +224,7 @@ class _ShareCardState extends State<_ShareCard> {
       if (!mounted) return;
       setState(() => _mediaUrl = url);
     } catch (_) {
-      if (mounted) setState(() => _loadFailed = true);
+      // 取签名失败 → 保持占位（App 图标），不崩溃
     }
   }
 
@@ -340,15 +339,26 @@ class _ShareCardState extends State<_ShareCard> {
     );
   }
 
-  /// 默认占位图（项目风格：深底 + 线条图标），加载失败/无媒体共用
+  /// 默认占位图：无媒体/加载失败 → 大蓝海 App 图标（品牌占位，2026-12-27 用户定版）
   Widget _placeholder() {
     return Container(
       color: AppColors.card,
       alignment: Alignment.center,
-      child: Icon(
-        _loadFailed ? Icons.hide_image_outlined : Icons.image_outlined,
-        size: 40,
-        color: AppColors.textHint,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Image.asset('assets/images/icon.png',
+                width: 72, height: 72, fit: BoxFit.cover),
+          ),
+          const SizedBox(height: 10),
+          const Text('大蓝海 · GRAND BLUE',
+              style: TextStyle(
+                  color: AppColors.textHint,
+                  fontSize: 12,
+                  letterSpacing: 1.5)),
+        ],
       ),
     );
   }
