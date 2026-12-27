@@ -1233,10 +1233,11 @@ class CloudApi {
 
   // ── v2.9.9 消息中心（4 类互动通知 + 私信）─────────────────
 
-  /// v3.x 闹市角标聚合（GET /api/user/badge）：5 类通知 + 私信 + 各群未读一次返回。
+  /// v3.x 闹市角标聚合（GET /api/user/badge-summary）：5 类通知 + 私信 + 各群未读一次返回。
   /// 供 30~60s 低频轮询与下拉刷新，替代多接口分散拉取。
+  /// ⚠️ 路径不可用 /api/user/badge——那是支持者徽章接口（12-27 路由冲突修复）。
   Future<CloudBadgeSummary> fetchBadgeSummary() async {
-    final data = await _request('GET', '/api/user/badge') as Map<String, dynamic>;
+    final data = await _request('GET', '/api/user/badge-summary') as Map<String, dynamic>;
     return CloudBadgeSummary.fromJson(data);
   }
 
