@@ -21,6 +21,11 @@ class ShareSheet extends StatelessWidget {
   final CloudPost post;
   final VoidCallback onGenerateImage;
 
+  /// 复制链接显隐开关（2026-12-27 隐藏：落地页体验不完善——微信内无法稳定
+  /// 唤起 App、iOS scheme 异常；等帖子网页版 + Universal Link 整套做好后
+  /// 置 true 重新放开，UI 无需改动）
+  static const bool kCopyLinkEnabled = false;
+
   /// 帖子分享标题（与分享图同口径：正文首行 ≤24 字截断）
   static String titleOf(CloudPost post) {
     final first = post.content
@@ -151,17 +156,19 @@ class ShareSheet extends StatelessWidget {
               // 分隔线（功能按钮区独立成区）
               Divider(height: 1, color: AppColors.cardBorder),
               const SizedBox(height: 12),
-              // 功能按钮区：复制链接、生成分享图
+              // 功能按钮区：复制链接（kCopyLinkEnabled 控制，当前隐藏）、生成分享图
               Row(
                 children: [
-                  Expanded(
-                    child: _FuncButton(
-                      icon: Icons.link,
-                      label: '复制链接',
-                      onTap: () => _copyLink(context),
+                  if (kCopyLinkEnabled) ...[
+                    Expanded(
+                      child: _FuncButton(
+                        icon: Icons.link,
+                        label: '复制链接',
+                        onTap: () => _copyLink(context),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
                     child: _FuncButton(
                       icon: Icons.image_outlined,
