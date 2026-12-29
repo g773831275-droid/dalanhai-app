@@ -20,6 +20,8 @@ import 'pages/search_page.dart';
 import 'services/cloud_feed.dart'
     show kPortScrollTopSignal, kCloudFeedRefreshSignal, kCaptainScrollTopSignal, kCaptainRefreshSignal;
 import 'services/post_deep_link.dart';
+import 'data/prefs.dart';
+import 'widgets/privacy_policy_content.dart';
 
 /// 全局 Tab 切换通道（登录成功等场景跨页跳转用：appTabIndex.value = 3 → 船长）
 final ValueNotifier<int> appTabIndex = ValueNotifier<int>(0);
@@ -49,12 +51,17 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
   int _tabIndex = 0; // 0=岛屿 1=港口 2=闹市 3=船长
   bool _splashDone = false; // 闪屏页放行（初始化就绪或 4s 兜底超时）
   bool _coldStartHeartbeatSent = false; // v2.9.20 冷启动心跳只发一次
+  // 首启隐私同意闸门（xiaomi/vivo/华为合规，2026-12-29 上主干）：null=检查中
+  // （走闪屏）、false=未同意（进同意页）、true=已同意（正常启动）。
+  // 标记持久化复用 dalanhai_eula（Prefs，此前从未被写入 → 全量用户首启弹一次）
+  bool? _privacyAccepted;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this); // v2.9.20 活跃心跳生命周期钩子
     appTabIndex.addListener(_onAppTabIndexChanged);
+    _checkPrivacyConsent(); // 首启先读同意标记（毫秒级本地读，不阻塞闪屏）
     _checkForceUpdate(); // v2.9.13：启动远程版本检查（fail-open，命中弹不可关闭更新框）
     // v3.x 帖子深度链接：grandblue://post/<id> 冷/热启动接收（落地页唤起）
     PostDeepLinkHandler.instance.start(appNavigatorKey);
@@ -101,6 +108,55 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
     if (mounted && appTabIndex.value != _tabIndex) {
       setState(() => _tabIndex = appTabIndex.value);
     }
+  }
+
+  /// 首启隐私同意：读本地标记（dalanhai_eula）。毫秒级本地读，不阻塞闪屏。
+  Future<void> _checkPrivacyConsent() async {
+    try {
+      final bool accepted = await Prefs.isEulaAccepted();
+      if (mounted) setState(() => _privacyAccepted = accepted);
+    } catch (_) {
+      // fail-open：本地存储异常放行进入 App（与 VersionGate 同口径，不卡死用户）
+      if (mounted) setState(() => _privacyAccepted = true);
+    }
+  }
+
+  /// 「拒绝」按平台分叉：
+  /// - Android（xiaomi/vivo/华为口径）：先 SystemNavigator 结束 Activity（部分 ROM
+  ///   表现为退后台），再 exit(0) 直接杀进程双保险——审核机表现最稳
+  /// - iOS：苹果审核不接受程序性强杀（exit() 有被拒先例）→ 弹提示停留同意页，
+  ///   用户仍可点「同意」正常进入
+  Future<void> _refuseAndExit() async {
+    if (Platform.isIOS) {
+      final BuildContext? navCtx = appNavigatorKey.currentContext;
+      if (navCtx == null) return;
+      await showDialog<void>(
+        context: navCtx,
+        barrierDismissible: false,
+        builder: (BuildContext dCtx) => AlertDialog(
+          backgroundColor: AppColors.deep,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('需要同意隐私政策',
+              style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700)),
+          content: const Text(
+              '不同意隐私政策将无法使用大蓝海。如需继续使用，请点击「同意」。',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('好的', style: TextStyle(color: AppColors.gold)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    await SystemNavigator.pop();
+    exit(0);
   }
 
   /// v2.9.13：启动远程版本检查。
@@ -374,7 +430,18 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
         navigatorKey: appNavigatorKey, // 全局导航键（EULA 等根层弹窗的 context 来源）
         // 2026-12-10 闪屏页：初始化就绪或 4s 兜底超时后放行主页；
         // VersionGate 检查在 initState 立即启动，命中更新框直接盖在闪屏上
-        home: _splashDone
+        // 首启同意闸门：未同意 → 全屏隐私政策同意页（拒绝按平台分叉），
+        // 同意/检查中 → 原闪屏→主壳链路原样不动
+        home: _privacyAccepted == false
+            ? PrivacyPolicyView(
+                consentMode: true,
+                onAgree: () async {
+                  await Prefs.acceptEula(); // 持久化标记，后续启动不再弹出
+                  if (mounted) setState(() => _privacyAccepted = true);
+                },
+                onRefuse: _refuseAndExit,
+              )
+            : _splashDone
             ? _buildShell()
             : SplashPage(
                 initFuture: widget.warmUp ?? Future<void>.value(),

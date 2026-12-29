@@ -1,17 +1,24 @@
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
+import 'privacy_policy_content.dart';
 
 /// 协议详情页 — 纯展示（华为合规：登录页可点文本进入，仅浏览全文）
-/// 无「同意并继续」/「不同意」按钮，唯一同意入口 = 登录页勾选框
+/// 同意入口 = ①首启隐私同意页（app.dart 闸门）②登录页 EULA 勾选框（双闸并存）。
+/// 隐私政策入口已统一指向 PrivacyPolicyView 全文页（与网页版 V2.2 逐字同口径）；
+/// 本页只承载航海守则。
 class AgreementPage extends StatelessWidget {
-  /// true = 隐私政策；false = 航海守则
-  final bool isPrivacy;
-
-  const AgreementPage({super.key, required this.isPrivacy});
+  const AgreementPage({super.key});
 
   static Future<void> show(BuildContext context, {required bool privacy}) {
+    // 隐私政策 → 全文页（与首启同意页/设置页/网页版共用同一内容源）
+    if (privacy) {
+      return Navigator.of(context).push(
+        MaterialPageRoute(
+            builder: (_) => const PrivacyPolicyView(consentMode: false)),
+      );
+    }
     return Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => AgreementPage(isPrivacy: privacy)),
+      MaterialPageRoute(builder: (_) => const AgreementPage()),
     );
   }
 
@@ -24,9 +31,9 @@ class AgreementPage extends StatelessWidget {
           icon: const Icon(Icons.arrow_back, color: AppColors.gold),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: Text(
-          isPrivacy ? '隐私政策' : '航海守则',
-          style: const TextStyle(
+        title: const Text(
+          '航海守则',
+          style: TextStyle(
             color: AppColors.gold,
             fontSize: 18,
             fontWeight: FontWeight.w800,
@@ -44,23 +51,14 @@ class AgreementPage extends StatelessWidget {
               color: Colors.black.withValues(alpha: 0.25),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: isPrivacy
-                ? const Text.rich(
-                    _privacySpan,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textPrimary,
-                      height: 1.8,
-                    ),
-                  )
-                : const Text.rich(
-                    _eulaSpan,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textPrimary,
-                      height: 1.8,
-                    ),
-                  ),
+            child: const Text.rich(
+              _eulaSpan,
+              style: TextStyle(
+                fontSize: 13,
+                color: AppColors.textPrimary,
+                height: 1.8,
+              ),
+            ),
           ),
         ),
       ),
@@ -102,33 +100,5 @@ const TextSpan _eulaSpan = TextSpan(
       style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700),
     ),
     TextSpan(text: '：违规用户将被立即拉黑、内容移除，严重者永久封禁。'),
-  ],
-);
-
-/// 隐私政策全文（与 account_settings_page §14 版文案逐字一致，勿改动）
-const TextSpan _privacySpan = TextSpan(
-  children: [
-    TextSpan(text: 'App 名称：大蓝海\n'),
-    TextSpan(text: '开发者：杭州浩海星辰数字科技有限公司\n\n'),
-    TextSpan(text: '我们仅收集运行为您提供服务所必需的信息：\n'),
-    TextSpan(text: '· 账号信息：登录标识（手机号/邮箱）、昵称、头像\n'),
-    TextSpan(text: '· 使用数据：打卡记录、您主动发布的日志与互动内容\n'),
-    TextSpan(text: '· 订单信息：「支持开发者」的订单号、金额与支付交易号（仅用于发货与对账）\n'),
-    TextSpan(text: '· 安全信息：IP 地址与异常行为记录（仅用于防刷防攻击）\n\n'),
-    TextSpan(text: '收集方式与范围：以上信息经 HTTPS 加密传输，存储于加密服务器，'),
-    TextSpan(text: '仅用于内容审核、风控与支付发货，绝不出售您的个人信息，也不将其用于广告营销。\n\n'),
-    TextSpan(text: 'App 运行所需权限及用途：\n'),
-    TextSpan(text: '· 联网权限（INTERNET）：访问服务器、加载内容与完成支付\n'),
-    TextSpan(text: '· 网络状态（ACCESS_NETWORK_STATE / ACCESS_WIFI_STATE）：检测网络连接，保障请求正常\n'),
-    TextSpan(text: '· 通知权限（POST_NOTIFICATIONS，Android 13+）：接收私信与互动提醒\n'),
-    TextSpan(text: '· 存储读写（READ/WRITE_EXTERNAL_STORAGE，仅 Android 10 及以下）：保存图片到相册\n'),
-    TextSpan(text: '· 振动（VIBRATE）：系统震动反馈\n'),
-    TextSpan(text: '· 支付组件（com.android.vending.BILLING）：支付组件基础声明，安卓实际支付由支付宝 SDK 完成\n'),
-    TextSpan(text: '· 相册选图经系统选择器完成，无需额外权限；我们不申请定位、相机、通讯录等敏感权限\n\n'),
-    TextSpan(text: '第三方服务：阿里云（文件存储/内容安全审核/短信验证码）、'),
-    TextSpan(text: '支付宝 APP 支付客户端 SDK（安卓支付；开发者：支付宝（杭州）信息技术有限公司；'),
-    TextSpan(text: 'SDK 隐私政策：opendocs.alipay.com；收集设备信息与支付交易信息，用于订单支付与结果校验）、'),
-    TextSpan(text: '苹果（iOS 内购）。我们绝不向第三方出售您的个人信息；您的累计支持金额仅您本人可见。\n\n'),
-    TextSpan(text: '您可随时注销账号（数据将匿名化处理），也可使用举报与拉黑功能保护自己。'),
   ],
 );

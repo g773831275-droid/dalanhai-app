@@ -8,6 +8,7 @@ import '../services/session_store.dart';
 import '../services/social_state.dart';
 import '../theme/colors.dart';
 import '../widgets/alert_toast.dart';
+import '../widgets/privacy_policy_content.dart';
 import '../widgets/service_dialog.dart';
 import 'password_settings_page.dart';
 import 'blacklist_page.dart';
@@ -195,49 +196,12 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     );
   }
 
-  /// 隐私政策弹窗（2026-11-22 按 AGENTS.md §14 数据收集清单重写——
-  /// 数据流变更时先更 §14 再同步此处，防止申报与实现脱节）
+  /// 隐私政策入口（xiaomi/vivo/华为合规）：跳全文页 PrivacyPolicyView，
+  /// 与首启同意页/登录页链接/网页版（dalanhai-privacy-public V2.2）共用同一内容源
   void _showPrivacy(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.cardSolid,
-        title: const Text('隐私政策',
-            style: TextStyle(color: AppColors.gold, fontSize: 16, fontWeight: FontWeight.bold)),
-        content: const SingleChildScrollView(
-          child: Text(
-            'App 名称：大蓝海\n'
-            '开发者：杭州浩海星辰数字科技有限公司\n\n'
-            '我们仅收集运行为您提供服务所必需的信息：\n'
-            '· 账号信息：登录标识（手机号/邮箱）、昵称、头像\n'
-            '· 使用数据：打卡记录、您主动发布的日志与互动内容\n'
-            '· 订单信息：「支持开发者」的订单号、金额与支付交易号（仅用于发货与对账）\n'
-            '· 安全信息：IP 地址与异常行为记录（仅用于防刷防攻击）\n\n'
-            '收集方式与范围：以上信息经 HTTPS 加密传输，存储于加密服务器，'
-            '仅用于内容审核、风控与支付发货，绝不出售您的个人信息，也不将其用于广告营销。\n\n'
-            'App 运行所需权限及用途：\n'
-            '· 联网权限（INTERNET）：访问服务器、加载内容与完成支付\n'
-            '· 网络状态（ACCESS_NETWORK_STATE / ACCESS_WIFI_STATE）：检测网络连接，保障请求正常\n'
-            '· 通知权限（POST_NOTIFICATIONS，Android 13+）：接收私信与互动提醒\n'
-            '· 存储读写（READ/WRITE_EXTERNAL_STORAGE，仅 Android 10 及以下）：保存图片到相册\n'
-            '· 振动（VIBRATE）：系统震动反馈\n'
-            '· 支付组件（com.android.vending.BILLING）：支付组件基础声明，安卓实际支付由支付宝 SDK 完成\n'
-            '· 相册选图经系统选择器完成，无需额外权限；我们不申请定位、相机、通讯录等敏感权限\n\n'
-            '第三方服务：阿里云（文件存储/内容安全审核/短信验证码）、'
-            '支付宝 APP 支付客户端 SDK（安卓支付；开发者：支付宝（杭州）信息技术有限公司；'
-            'SDK 隐私政策：opendocs.alipay.com；收集设备信息与支付交易信息，用于订单支付与结果校验）、'
-            '苹果（iOS 内购）。我们绝不向第三方出售您的个人信息；您的累计支持金额仅您本人可见。\n\n'
-            '您可随时注销账号（数据将匿名化处理），也可使用举报与拉黑功能保护自己。',
-            style: TextStyle(color: AppColors.textPrimary, fontSize: 13, height: 1.7),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('我知道了', style: TextStyle(color: AppColors.gold)),
-          ),
-        ],
-      ),
+    Navigator.of(context).push(
+      MaterialPageRoute(
+          builder: (_) => const PrivacyPolicyView(consentMode: false)),
     );
   }
 
