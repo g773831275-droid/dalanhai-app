@@ -121,42 +121,34 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
     }
   }
 
-  /// 「拒绝」按平台分叉：
-  /// - Android（xiaomi/vivo/华为口径）：先 SystemNavigator 结束 Activity（部分 ROM
-  ///   表现为退后台），再 exit(0) 直接杀进程双保险——审核机表现最稳
-  /// - iOS：苹果审核不接受程序性强杀（exit() 有被拒先例）→ 弹提示停留同意页，
-  ///   用户仍可点「同意」正常进入
-  Future<void> _refuseAndExit() async {
-    if (Platform.isIOS) {
-      final BuildContext? navCtx = appNavigatorKey.currentContext;
-      if (navCtx == null) return;
-      await showDialog<void>(
-        context: navCtx,
-        barrierDismissible: false,
-        builder: (BuildContext dCtx) => AlertDialog(
-          backgroundColor: AppColors.deep,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('需要同意隐私政策',
-              style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700)),
-          content: const Text(
-              '不同意隐私政策将无法使用大蓝海。如需继续使用，请点击「同意」。',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dCtx),
-              child: const Text('好的', style: TextStyle(color: AppColors.gold)),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-    await SystemNavigator.pop();
-    exit(0);
+  /// 「拒绝」：弹提示停留同意页，不杀进程（2026-12-30 用户定版：iOS/Android
+  /// 统一口径，避免 exit() 程序性强杀——苹果有被拒先例，安卓侧也表现更友好；
+  /// xiaomi/vivo 审核包 vivo-audit-2.0.7 分支仍为 pop+exit 杀进程版，两家审核
+  /// 原话要求「拒绝后退出 App」，勿混淆）。下次打开 App 未同意仍会再弹闸门。
+  Future<void> _onPrivacyRefuse() async {
+    final BuildContext? navCtx = appNavigatorKey.currentContext;
+    if (navCtx == null) return;
+    await showDialog<void>(
+      context: navCtx,
+      barrierDismissible: false,
+      builder: (BuildContext dCtx) => AlertDialog(
+        backgroundColor: AppColors.deep,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('需要同意隐私政策',
+            style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 17,
+                fontWeight: FontWeight.w700)),
+        content: const Text('不同意隐私政策将无法使用大蓝海。如需继续使用，请点击「同意」。',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx),
+            child: const Text('好的', style: TextStyle(color: AppColors.gold)),
+          ),
+        ],
+      ),
+    );
   }
 
   /// v2.9.13：启动远程版本检查。
@@ -430,7 +422,7 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
         navigatorKey: appNavigatorKey, // 全局导航键（EULA 等根层弹窗的 context 来源）
         // 2026-12-10 闪屏页：初始化就绪或 4s 兜底超时后放行主页；
         // VersionGate 检查在 initState 立即启动，命中更新框直接盖在闪屏上
-        // 首启同意闸门：未同意 → 全屏隐私政策同意页（拒绝按平台分叉），
+        // 首启同意闸门：未同意 → 全屏隐私政策同意页（拒绝弹提示停留），
         // 同意/检查中 → 原闪屏→主壳链路原样不动
         home: _privacyAccepted == false
             ? PrivacyPolicyView(
@@ -439,7 +431,7 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
                   await Prefs.acceptEula(); // 持久化标记，后续启动不再弹出
                   if (mounted) setState(() => _privacyAccepted = true);
                 },
-                onRefuse: _refuseAndExit,
+                onRefuse: _onPrivacyRefuse,
               )
             : _splashDone
             ? _buildShell()
