@@ -1241,8 +1241,10 @@ curl -X POST http://127.0.0.1:3000/api/login \
 | 阿里云内容安全（Green-cip） | UGC 文本/图片/视频合规审核 | 待审核的文本与媒体 |
 | 阿里云短信 | 注册/找回密码验证码 | 手机号、验证码 |
 | SMTP 邮件服务 | 邮箱验证码/密码找回 | 邮箱地址、验证码 |
-| 支付宝（Android） | 「支持开发者」App 支付 | 订单号、金额（SDK 直连支付宝，本服务端仅接收交易结果） |
+| 支付宝 APP 支付客户端 SDK（Android，com.alipay.sdk/tobias） | 「支持开发者」App 支付 | 订单号、金额（SDK 直连支付宝，本服务端仅接收交易结果） |
 | Apple App Store（iOS） | 「支持开发者」内购 | 收据（验签发货后留档） |
+
+**SDK 目录公示（2026-12-29 OPPO 审核要求）**：第三方共享清单外，隐私政策须单独公示 SDK 目录条目（OPPO 对 com.alipay.sdk 驳回后的定版口径，内容不得改动）：SDK 名称=APP 支付客户端 SDK / 开发者=支付宝（杭州）信息技术有限公司 / 链接=https://opendocs.alipay.com / 目的=实现支付宝支付能力，完成订单支付、支付结果校验 / 范围=设备信息、支付相关交易信息（遵循支付宝官方最小必要采集）。已同步三层：privacy-policy.html V2.1「第三方 SDK 目录」+ App 内弹窗两处副本（agreement_page.dart `_privacySpan` 与 account_settings_page.dart `_showPrivacy`，后者随下一版 APK 生效）。
 
 ### 14.4 承诺与用户权利
 
