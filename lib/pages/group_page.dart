@@ -667,10 +667,78 @@ class _GroupPageState extends State<GroupPage> with WidgetsBindingObserver {
         }
       }
       if (gotFresh) _markRead(); // 有新消息才标记已读（循环多批合并为一次）
+      // v2.9.22 事件流：撤回/删除等变更触达「已缓存旧消息」的设备（最终一致）。
+      // since_msg_id 增量拉新永远不会重发旧消息 → 撤回必须走独立事件通道。
+      if (_myUid > 0 && mounted && seq == _pollSeq) {
+        try {
+          await _syncEvents(seq);
+        } catch (_) {
+          // 事件通道故障静默：不影响消息主链路，下轮轮询重试
+        }
+      }
     } on ApiException {
       // 静默：断网/超时保留本地数据与游标不更新，不报错、不清空、不转圈
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// v2.9.22 群事件流消费（对标大厂 seq 对账）：按 last_event_id 游标增量拉取
+  /// revoke/delete 事件 → 本地置墓碑/删行 + 内存列表同步，撤回对所有设备最终一致。
+  /// 游标 null（首次接入/老版本升级）→ 从 0 起步消费全量事件：升级设备借此
+  /// 学到上线前发生的历史撤回；新装设备无缓存，消费历史事件无副作用。
+  Future<void> _syncEvents(int seq) async {
+    int? cursor =
+        await GroupMessageDb.instance.eventCursor(_myUid, widget.groupId);
+    bool changed = false;
+    // 批循环：200/批直至追平（轮数上限保护；事件量级小，通常一轮结束）
+    for (var round = 0; round < 20; round++) {
+      final page = await _api
+          .fetchGroupEvents(widget.groupId, sinceEventId: cursor ?? 0);
+      if (!mounted || seq != _pollSeq) return;
+      if (page.events.isEmpty) {
+        if (cursor == null || cursor < page.latestEventId) {
+          await GroupMessageDb.instance
+              .setEventCursor(_myUid, widget.groupId, page.latestEventId);
+        }
+        break;
+      }
+      for (final e in page.events) {
+        if (e.type == 'revoke') {
+          await GroupMessageDb.instance.markRevoked(_myUid, e.msgId, e.createdAt);
+          final idx = _msgs.indexWhere((m) => m.msgId == e.msgId);
+          if (idx >= 0 && _msgs[idx].revokedAt == null) {
+            final m = _msgs[idx];
+            _msgs[idx] = CloudGroupMessage(
+              msgId: m.msgId,
+              groupId: m.groupId,
+              senderUid: m.senderUid,
+              senderName: m.senderName,
+              senderAvatar: m.senderAvatar,
+              senderClosed: m.senderClosed,
+              content: '',
+              createdAt: m.createdAt,
+              msgType: m.msgType,
+              replyToMsgId: m.replyToMsgId,
+              replyTo: m.replyTo,
+              revokedAt: e.createdAt,
+            );
+            changed = true;
+          }
+        } else if (e.type == 'delete') {
+          await GroupMessageDb.instance.deleteLocalMessage(_myUid, e.msgId);
+          final idx = _msgs.indexWhere((m) => m.msgId == e.msgId);
+          if (idx >= 0) {
+            _msgs.removeAt(idx);
+            changed = true;
+          }
+        }
+      }
+      cursor = page.latestEventId;
+      await GroupMessageDb.instance
+          .setEventCursor(_myUid, widget.groupId, page.latestEventId);
+      if (page.events.length < 200) break;
+    }
+    if (changed && mounted) setState(() {});
   }
 
   /// 轮询批次合并：落库 → 去重（known set + 隐藏表防复活）→ 按 msg_id 重排追加。

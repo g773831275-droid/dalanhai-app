@@ -1237,6 +1237,51 @@ class CloudGroupMessage {
   }
 }
 
+/// v2.9.22 群事件流单条事件（对标大厂 seq 对账：撤回/删除等变更的可传输载体）
+class CloudGroupEvent {
+  const CloudGroupEvent({
+    required this.eventId,
+    required this.msgId,
+    required this.type,
+    required this.createdAt,
+  });
+
+  factory CloudGroupEvent.fromJson(Map<String, dynamic> j) {
+    return CloudGroupEvent(
+      eventId: (j['eventId'] as num).toInt(),
+      msgId: (j['msgId'] as num).toInt(),
+      type: (j['type'] as String?) ?? 'revoke',
+      createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int eventId; // 组内事件序号（服务端 event_id，单调递增）——客户端消费游标
+  final int msgId;
+  final String type; // revoke | delete（delete 预留：服务端物理删除时下发）
+  final int createdAt; // ms
+}
+
+/// v2.9.22 群事件流分页结果：latestEventId 恒回（游标推进目标），events 为 >游标 的增量段
+class CloudGroupEventsPage {
+  const CloudGroupEventsPage({
+    required this.latestEventId,
+    required this.events,
+  });
+
+  factory CloudGroupEventsPage.fromJson(Map<String, dynamic> j) {
+    final list = (j['events'] as List<dynamic>?) ?? const [];
+    return CloudGroupEventsPage(
+      latestEventId: (j['latestEventId'] as num?)?.toInt() ?? 0,
+      events: list
+          .map((e) => CloudGroupEvent.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  final int latestEventId;
+  final List<CloudGroupEvent> events;
+}
+
 /// v2.9.16 阶段6 表情消息体（服务端落库 JSON：{packageId, stickerId}，
 /// 只存 ID；渲染 asset 见 sticker_manifest.stickerAssetPath）
 class GroupStickerPayload {

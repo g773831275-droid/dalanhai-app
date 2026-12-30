@@ -1339,6 +1339,17 @@ class CloudApi {
     return list.map((j) => CloudGroupMessage.fromJson(j as Map<String, dynamic>)).toList();
   }
 
+  /// v2.9.22 群事件流（GET /api/group/:groupId/events）——撤回/删除等变更的
+  /// 增量消费通道（对标 seq 对账）。sinceEventId 缺省 = 只回基线不下发历史。
+  Future<CloudGroupEventsPage> fetchGroupEvents(String groupId,
+      {int? sinceEventId}) async {
+    final query = <String, String>{};
+    if (sinceEventId != null) query['since_event_id'] = '$sinceEventId';
+    final data = await _request('GET', '/api/group/$groupId/events',
+        query: query) as Map<String, dynamic>;
+    return CloudGroupEventsPage.fromJson(data);
+  }
+
   /// 发群文本消息（POST /api/group/:groupId/msg，风控审核）→ 返回完整消息回执
   Future<CloudGroupMessage> sendGroupMessage(String groupId, String content,
       {int? replyToMsgId}) async {

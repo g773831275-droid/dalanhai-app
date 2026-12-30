@@ -31,7 +31,7 @@ class GroupMessageDb {
     final dir = await getApplicationDocumentsDirectory();
     final Database db = await openDatabase(
       '${dir.path}/group_chat_$uid.db',
-      version: 2,
+      version: 3,
       onCreate: (Database d, int v) async {
         await d.execute('''
           CREATE TABLE messages(
@@ -57,7 +57,8 @@ class GroupMessageDb {
             last_msg_id  INTEGER DEFAULT 0,
             last_content TEXT,
             last_at      INTEGER,
-            updated_at   INTEGER
+            updated_at   INTEGER,
+            last_event_id INTEGER
           )
         ''');
         // v2.9.16 阶段 4 预建：仅自己可见删除的本地隐藏表（服务端不动，他人端不受影响）
@@ -91,6 +92,15 @@ class GroupMessageDb {
               hidden_at INTEGER NOT NULL
             )
           ''');
+        }
+        // v2 → v3：group_meta 补事件流游标列（v2.9.22，ALTER 幂等追加）
+        if (oldV < 3) {
+          final metaInfo = await d.rawQuery('PRAGMA table_info(group_meta)');
+          final metaNames = metaInfo.map((r) => r['name'] as String).toSet();
+          if (!metaNames.contains('last_event_id')) {
+            await d.execute(
+                'ALTER TABLE group_meta ADD COLUMN last_event_id INTEGER');
+          }
         }
       },
     );
@@ -234,6 +244,53 @@ class GroupMessageDb {
     return rows
         .map((r) => (r['msg_id'] as num).toInt())
         .toSet();
+  }
+
+  // ── v2.9.22 群事件流：游标存取 + 事件消费落库 ──────────────────
+
+  /// 事件消费游标（last_event_id；null = 该群从未消费过事件 → 客户端从 0 起步）
+  Future<int?> eventCursor(int uid, String groupId) async {
+    if (uid <= 0) return null;
+    final Database db = await _open(uid);
+    final List<Map<String, Object?>> rows = await db.query(
+      'group_meta',
+      columns: <String>['last_event_id'],
+      where: 'group_id = ?',
+      whereArgs: <Object>[groupId],
+    );
+    if (rows.isEmpty) return null;
+    final Object? v = rows.first['last_event_id'];
+    return (v is num) ? v.toInt() : null;
+  }
+
+  /// 推进事件游标（消费完一批后调用；落 group_meta.last_event_id）
+  Future<void> setEventCursor(int uid, String groupId, int eventId) async {
+    if (uid <= 0) return;
+    final Database db = await _open(uid);
+    await db.execute(
+      'UPDATE group_meta SET last_event_id = ? WHERE group_id = ?',
+      <Object>[eventId, groupId],
+    );
+  }
+
+  /// revoke 事件落库：原文清空 + 置 revoked_at（与撤回回执同口径，墓碑渲染）
+  Future<void> markRevoked(int uid, int msgId, int revokedAt) async {
+    if (uid <= 0 || msgId <= 0) return;
+    final Database db = await _open(uid);
+    await db.execute(
+      "UPDATE messages SET content = '', revoked_at = ? WHERE msg_id = ?",
+      <Object>[revokedAt, msgId],
+    );
+  }
+
+  /// delete 事件落库：本地行直接移除（服务端物理删除的下发口径）
+  Future<void> deleteLocalMessage(int uid, int msgId) async {
+    if (uid <= 0 || msgId <= 0) return;
+    final Database db = await _open(uid);
+    await db.execute(
+      'DELETE FROM messages WHERE msg_id = ?',
+      <Object>[msgId],
+    );
   }
 
   static CloudGroupMessage _fromRow(Map<String, Object?> r) {
