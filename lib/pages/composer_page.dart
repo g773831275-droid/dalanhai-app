@@ -179,10 +179,7 @@ class _ComposerPageState extends State<ComposerPage> {
             _toast('图片上传失败，请删除该图后重新选择'); // 文案不变
             setState(() {
               if (idx >= 0) {
-                _images.removeAt(idx);
-                _images.add(null);
-                _keys.removeAt(idx);
-                _keys.add(null);
+                _shiftLeftFrom(idx);
               }
             });
             return; // 中止泵，待用户处理
@@ -194,10 +191,7 @@ class _ComposerPageState extends State<ComposerPage> {
             _toast('图片上传失败，请删除该图后重新选择'); // 文案不变
             setState(() {
               if (idx >= 0) {
-                _images.removeAt(idx);
-                _images.add(null);
-                _keys.removeAt(idx);
-                _keys.add(null);
+                _shiftLeftFrom(idx);
               }
             });
             return; // 中止泵，待用户处理
@@ -217,16 +211,28 @@ class _ComposerPageState extends State<ComposerPage> {
     );
   }
 
+  /// 定长槽位原位左移（v3.x 补位公用助手）：
+  /// ⚠️ _images/_keys 是 List.filled 定长列表，removeAt/add 会抛
+  /// 「Cannot remove from a fixed-length list」（2027-01-01 实锤：点图/点叉
+  /// 删除无反应的根因——异常在手势回调里被框架吞掉，界面零反应）。
+  /// 改为下标整体前移一格、末槽置 null，长度恒为 4 的不变量不破。
+  void _shiftLeftFrom(int slot) {
+    assert(slot >= 0 && slot < _images.length);
+    for (int i = slot; i < _images.length - 1; i++) {
+      _images[i] = _images[i + 1];
+      _keys[i] = _keys[i + 1];
+    }
+    _images[_images.length - 1] = null;
+    _keys[_keys.length - 1] = null;
+  }
+
   /// 删除图片（点击已选图片）—— 已传 key 一并作废（无引用对象走 OSS 生命周期清退）
   /// 删除图片（点已填槽触发）—— v3.x 左移补位：右侧图片整体左移，
   /// 保持「已填槽从 0 起连续」的不变量（多选填充找首个空槽依赖此语义）；
   /// _keys 同步移动，已上传产物跟着图走，不错位
   void _removeImage(int slot) {
     setState(() {
-      _images.removeAt(slot);
-      _images.add(null);
-      _keys.removeAt(slot);
-      _keys.add(null);
+      _shiftLeftFrom(slot);
     });
   }
 
