@@ -101,6 +101,15 @@ dependencies:
 tobias:
   url_scheme: dalanhai
 
+# ── 依赖覆盖：image_picker_android 本地补丁 ──────────────
+# 上游 0.8.13+26 的 getPathsFromIntent「data.getData() 非 null 即单选」逻辑
+# 导致 Photo Picker 多选结果只回第 1 张（勾 4 张仅得 1 张，2027-01-01 实锤）。
+# 本地副本修复：ClipData 优先收集全部 URI（保序）+ getData() 兜底去重。
+# 上游若发布修复版（changelog 提及 multi-result/ClipData），可移除本覆盖回归 pub 版。
+dependency_overrides:
+  image_picker_android:
+    path: third_party/image_picker_android
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
