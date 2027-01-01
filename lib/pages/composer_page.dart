@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:image_picker_android/image_picker_android.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart'
+    show ImagePickerPlatform;
 import '../theme/colors.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_feed.dart';
@@ -84,11 +87,11 @@ class _ComposerPageState extends State<ComposerPage> {
       if (one == null) return;
       picked = [one];
     } else {
-      final many = await _picker.pickMultiImage(limit: free);
-      if (many.isEmpty) return; // 用户取消
-      picked = many;
+      picked = await _pickMultiWithLimit(free);
+      if (picked.isEmpty) return; // 用户取消
     }
-    // 兜底截断：正常情况系统已限张，个别通道不拦时取前 free 张
+    // 兜底截断：Photo Picker 通道系统强制限张不会超量；仅 Android <13 的
+    // GET_CONTENT 回退通道可能超量 → 取前 free 张
     if (picked.length > free) {
       picked = picked.sublist(0, free);
       _toast('单次发帖最多 ${MediaRules.imageMaxPerPost} 张，已选前 $free 张');
@@ -114,6 +117,37 @@ class _ComposerPageState extends State<ComposerPage> {
       }
     });
     _pumpUploads(); // 选图即入队串行预上传
+  }
+
+  /// 多选强制走系统 Photo Picker（PickMultipleVisualMedia(limit)）：
+  /// 2027-01-01 AVD 实锤——Android <36 且未开 usePhotoPicker 时走 GET_CONTENT，
+  /// 该通道收不到 limit（Android 14 解析器恰为 Photo Picker 但不强制限张），
+  /// 用户可勾 15 张 → 只能靠截断兜底，且「前 4 张」≠ 用户预期的最新 4 张。
+  /// 置 useAndroidPhotoPicker=true 后系统层拦截勾选（第 5 张勾不了），限张语义闭环。
+  /// 异常兜底：个别 ROM Photo Picker 不可解析（ActivityNotFound 等）→ 回退
+  /// GET_CONTENT 系统相册通道，超量由截断兜底；全程失败按用户取消处理。
+  Future<List<XFile>> _pickMultiWithLimit(int free) async {
+    try {
+      final platform = ImagePickerPlatform.instance;
+      if (platform is! ImagePickerAndroid) {
+        // 非 Android：iOS PHPicker 自带 selectionLimit，原样走插件
+        return await _picker.pickMultiImage(limit: free);
+      }
+      platform.useAndroidPhotoPicker = true;
+      try {
+        return await _picker.pickMultiImage(limit: free);
+      } catch (_) {
+        platform.useAndroidPhotoPicker = false; // 个别 ROM Photo Picker 不可解析 → 回退系统相册通道
+        return await _picker.pickMultiImage(limit: free);
+      }
+    } catch (_) {
+      return const <XFile>[]; // 两次都失败按取消处理，不阻塞发帖
+    } finally {
+      final platform = ImagePickerPlatform.instance;
+      if (platform is ImagePickerAndroid) {
+        platform.useAndroidPhotoPicker = false; // 全局开关只在本调用窗口生效
+      }
+    }
   }
 
   /// 上传失败结构化排障日志（release 静默，同 cloud_api._ossDebug 规范）：

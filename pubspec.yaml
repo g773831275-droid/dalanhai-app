@@ -48,6 +48,8 @@ dependencies:
 
   # 图片选择（发帖/头像）
   image_picker: ^1.1.2
+  image_picker_android: ^0.8.13+25 # 显式声明：composer 多选需置 useAndroidPhotoPicker 强制 Photo Picker 限张（原为传递依赖）
+  image_picker_platform_interface: ^2.11.2 # 同上：ImagePickerPlatform.instance 类型判定
 
   # base64 编码（图片存 localStorage）
   image: ^4.5.4
