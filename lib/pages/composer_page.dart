@@ -135,6 +135,18 @@ class _ComposerPageState extends State<ComposerPage> {
       return _pickViaSystem(free);
     }
     try {
+      // 权限前置：notDetermined 先弹系统授权框；denied/restricted → 转免权限的
+      // 系统 Photo Picker（保证「拒绝相册授权仍可发图」与隐私政策承诺一致）
+      final state = await PhotoManager.requestPermissionExtend(
+        requestOption: const PermissionRequestOption(
+          androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: false),
+          iosAccessLevel: IosAccessLevel.readWrite,
+        ),
+      );
+      if (state != PermissionState.authorized && state != PermissionState.limited) {
+        return _pickViaSystem(free);
+      }
+      if (!mounted) return null; // 权限弹窗期间页面已销毁
       final assets = await AssetPicker.pickAssets(
         context,
         pickerConfig: AssetPickerConfig(

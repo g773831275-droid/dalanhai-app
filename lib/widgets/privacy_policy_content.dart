@@ -16,7 +16,7 @@ class PrivacySection {
   const PrivacySection(this.title, this.paragraphs);
 }
 
-const String kPrivacyPolicyMeta = '生效日期：2026年12月30日 · 版本 V2.3';
+const String kPrivacyPolicyMeta = '生效日期：2027年1月2日 · 版本 V2.4';
 
 const String kPrivacyPolicyOnlineUrl =
     'https://dalanhaiapp.com/privacy-policy.html';
@@ -59,10 +59,11 @@ const List<PrivacySection> kPrivacyPolicySections = [
     '1. 联网权限（INTERNET）：访问服务器、加载内容与完成支付。',
     '2. 网络状态（ACCESS_NETWORK_STATE / ACCESS_WIFI_STATE）：检测网络连接，保障请求正常。',
     '3. 通知权限（POST_NOTIFICATIONS，Android 13+）：接收私信与互动提醒。',
-    '4. 存储读写（READ/WRITE_EXTERNAL_STORAGE，仅 Android 10 及以下）：保存图片到相册。',
+    '4. 存储写（WRITE_EXTERNAL_STORAGE，仅 Android 10 及以下）：保存图片到相册。',
     '5. 振动（VIBRATE）：系统震动反馈。',
     '6. 支付组件（com.android.vending.BILLING）：支付组件基础声明，安卓实际支付由支付宝 SDK 完成。',
-    '7. 相册选图经系统选择器完成，无需额外权限；我们不申请定位、相机、通讯录等敏感权限。拒绝授权不影响您使用基础打卡与浏览功能。',
+    '7. 相册读取（READ_MEDIA_IMAGES / READ_MEDIA_VISUAL_USER_SELECTED，Android 13+；READ_EXTERNAL_STORAGE，Android 12 及以下；iOS 为相册访问权限）：在发帖选择图片、设置头像时，读取您在 App 内选图器中主动选中的照片，不扫描、不上传整个相册。',
+    '8. 我们不申请定位、相机、通讯录等敏感权限。拒绝相册授权不影响您使用基础打卡与浏览功能，发帖仍可通过系统相册选择器选择图片。',
   ]),
   PrivacySection('七、第三方服务与数据流转', [
     '1. 阿里云对象存储（OSS）：用户媒体文件存储（头像、帖子图片/视频）——传输媒体文件本身。',
