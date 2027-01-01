@@ -1241,6 +1241,22 @@ class CloudApi {
     return CloudBadgeSummary.fromJson(data);
   }
 
+  /// badge v2 新版面板聚合（GET /api/v2/badge，2027-01-01）：5 大类 + 收藏/关注水位回显。
+  /// 调用方拉取成功后把 watermarks 回显值原样 POST 回 reportBadgeWatermark
+  /// （拉取即已读，账号维度跨设备同步；客户端不自行构造时间）。
+  Future<CloudBadgeV2> fetchBadgeV2() async {
+    final data = await _request('GET', '/api/v2/badge') as Map<String, dynamic>;
+    return CloudBadgeV2.fromJson(data);
+  }
+
+  /// badge v2 水位上报（POST /api/v2/badge/watermark）：kind 仅 favorite/follow。
+  /// 服务端防回退（仅当传入时间 > 库内水位才更新），未前进幂等返回当前值。
+  /// 失败静默由调用方处理（下轮拉取回显不变会再报，最终一致）。
+  Future<void> reportBadgeWatermark({required String kind, required String watermark}) async {
+    await _request('POST', '/api/v2/badge/watermark',
+        body: <String, dynamic>{'kind': kind, 'watermark': watermark});
+  }
+
   /// 4 类消息未读数（GET /api/user/notifications/unread）
   Future<CloudUnreadCounts> fetchUnreadCounts() async {
     final data = await _request('GET', '/api/user/notifications/unread') as Map<String, dynamic>;

@@ -7,6 +7,7 @@ import '../services/cloud_api.dart';
 import '../services/cloud_models.dart';
 import '../services/dm_notify_service.dart';
 import '../services/session_store.dart';
+import '../services/social_state.dart';
 import '../services/sticker_manifest.dart';
 import '../theme/colors.dart';
 import '../data/seed_data.dart';
@@ -14,14 +15,20 @@ import '../pages/auth_page.dart';
 import '../pages/dm_conversations_page.dart';
 import '../pages/group_page.dart';
 import '../pages/notification_list_page.dart';
+import '../widgets/follow_list_sheet.dart';
 
 /// 闹市 Tab — 消息中心横向快捷入口（v2.9.9）+ 岛屿社群 + 同好酒馆
-/// 入口栏仅登录态渲染（未登录整体隐藏）；未读角标实时同步 4 类互动通知，
+/// 入口栏仅登录态渲染（未登录整体隐藏）；未读角标实时同步 5 大类，
 /// 私信角标 = 会话列表未读总和。岛屿社群/同好酒馆原有列表逻辑零改动。
 ///
-/// v3.x 角标聚合轮询（不做 WebSocket 的低风险增量）：
-/// - 角标统一走 GET /api/user/badge 单接口（5 类通知 + 私信 + 各群未读）
+/// v3.x badge v2 新版面板（2027-01-01，GET /api/v2/badge）：
+/// - 5 大类：赞与收藏（likePost+likeComment+favoriteNew）/ 新增关注 /
+///   评论回复（reply+comment）/ 转发与@（mention+forward）/ 私信
+/// - 收藏/关注已读走服务端水位（badge_watermarks，账号维度）：拉取成功后
+///   把响应 watermarks 回显值原样回报（防回退由服务端兜底，失败下轮再报）
+/// - 赞/评论/@/私信已读仍沿用 notifications/dm 行级 read 标记（点进列表页清）
 /// - Tab 存活期间 30s 轮询一次，**只更新红点**，不刷新社群列表预览/时间
+///   （v2 无 groups 字段：群红点在进入/下拉/子页返回时刷新）
 /// - App 退后台停轮询，回前台立即拉一次并恢复
 /// - 轮询失败静默，保留旧角标数字
 /// - 社群列表主体仅在进入页面 / 下拉刷新 / 子页返回时更新
@@ -35,8 +42,17 @@ class BazaarTab extends StatefulWidget {
 class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
   final CloudApi _api = CloudApi.instance;
   DataStore? _boundStore;
-  CloudUnreadCounts _unread = const CloudUnreadCounts();
+  // badge v2 五大类未读（默认全 0；拉取失败保留旧值静默重试）
+  int _likePost = 0;
+  int _likeComment = 0;
+  int _favoriteNew = 0;
+  int _newFollowers = 0;
+  int _replies = 0;
+  int _fwdMentions = 0;
   int _dmUnread = 0;
+  // 水位回报去重（内存级；服务端防回退兜底，重启后重报同值=服务端幂等 no-op）
+  String? _lastFavWm;
+  String? _lastFolWm;
   List<CloudGroupEntry>? _cloudGroups; // 登录态云端群列表（含未读/最新消息）；null=未登录降级 seed
   Timer? _badgePoll; // 30s 角标轮询（只更红点不动列表）
 
@@ -71,33 +87,47 @@ class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
     }
   }
 
-  /// 30s 轮询：badge 单接口 → 更新 5 卡 + 私信 + 各群条目红点。
-  /// 不拉 /api/group/list——预览文案/时间在停留期间不自动变动。
+  /// 30s 轮询：badge v2 单接口 → 更新 5 卡 + 私信红点，并回报水位（拉取即已读）。
+  /// 不拉 /api/group/list——预览文案/时间与群红点在停留期间不自动变动
+  /// （群红点在进入/下拉/子页返回时经 _refreshUnread 刷新）。
   Future<void> _pollBadges() async {
     if (!SessionStore.instance.hasToken) return;
     try {
-      final badge = await _api.fetchBadgeSummary();
+      final badge = await _api.fetchBadgeV2();
+      _maybeReportWatermarks(badge);
       if (!mounted) return;
-      setState(() {
-        _unread = CloudUnreadCounts(
-          likePost: badge.likePost,
-          likeComment: badge.likeComment,
-          reply: badge.reply,
-          mention: badge.mention,
-          comment: badge.comment,
-        );
-        _dmUnread = badge.dmTotal;
-        final groups = _cloudGroups;
-        if (groups != null) {
-          _cloudGroups = groups
-              .map((g) => g.withUnread(badge.groupUnread[g.groupId] ?? g.unread))
-              .toList();
-        }
-      });
+      setState(() => _applyBadge(badge));
     } on ApiException {
       // 静默：保留旧角标，下轮重试
     } catch (_) {
       // 非预期异常同样静默（轮询不弹窗）
+    }
+  }
+
+  void _applyBadge(CloudBadgeV2 b) {
+    _likePost = b.likePost;
+    _likeComment = b.likeComment;
+    _favoriteNew = b.favoriteNew;
+    _newFollowers = b.newFollowers;
+    _replies = b.replies;
+    _fwdMentions = b.forwardsAndMentions;
+    _dmUnread = b.dmTotal;
+  }
+
+  /// 水位回报（拉取即已读）：回显值变化才 POST，防重复写。
+  /// fire-and-forget：失败吞错——下轮拉取回显不变会再报，服务端防回退兜底。
+  void _maybeReportWatermarks(CloudBadgeV2 b) {
+    if (b.watermarkFavorite != _lastFavWm) {
+      _lastFavWm = b.watermarkFavorite;
+      _api
+          .reportBadgeWatermark(kind: 'favorite', watermark: b.watermarkFavorite)
+          .catchError((_) {});
+    }
+    if (b.watermarkFollow != _lastFolWm) {
+      _lastFolWm = b.watermarkFollow;
+      _api
+          .reportBadgeWatermark(kind: 'follow', watermark: b.watermarkFollow)
+          .catchError((_) {});
     }
   }
 
@@ -131,16 +161,17 @@ class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
     if (mounted) _refreshUnread();
   }
 
-  /// 全量刷新：badge 聚合（全部角标）+ 群列表（预览/最新消息/成员数）。
+  /// 全量刷新：badge v2 聚合（全部角标）+ 群列表（预览/最新消息/成员数/群未读）。
   /// 触发点：进入页面 / 登录态变化 / 下拉刷新 / 子页（群聊/通知/私信）返回。
-  /// badge 成功而列表拉取失败 → 旧列表保留，仅映射更新红点（不清空）。
+  /// badge 成功而列表拉取失败 → 旧列表保留（不清空）。
   Future<void> _refreshUnread() async {
     if (!SessionStore.instance.hasToken) {
       if (mounted) setState(() => _cloudGroups = null);
       return; // 未登录不发请求（群列表降级 seed 渲染）
     }
     try {
-      final badge = await _api.fetchBadgeSummary();
+      final badge = await _api.fetchBadgeV2();
+      _maybeReportWatermarks(badge);
       List<CloudGroupEntry>? groups;
       try {
         groups = await _api.fetchGroups(); // 社群列表数据源（预览/未读/最新消息）
@@ -149,20 +180,9 @@ class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
       }
       if (!mounted) return;
       setState(() {
-        _unread = CloudUnreadCounts(
-          likePost: badge.likePost,
-          likeComment: badge.likeComment,
-          reply: badge.reply,
-          mention: badge.mention,
-          comment: badge.comment,
-        );
-        _dmUnread = badge.dmTotal;
+        _applyBadge(badge);
         if (groups != null) {
           _cloudGroups = groups;
-        } else {
-          _cloudGroups = _cloudGroups
-              ?.map((g) => g.withUnread(badge.groupUnread[g.groupId] ?? g.unread))
-              .toList();
         }
       });
     } on ApiException {
@@ -303,27 +323,49 @@ class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
     return map[seedId] ?? seedId;
   }
 
-  // ── 消息中心横向快捷入口栏（v2.0.7：「评论回复」+「收到评论」合并为单一
-  // 「评论回复」入口（对齐主流产品消息归类）——未读数两类合并计算，列表页
-  // 聚合展示并按条目自身 type 区分来源；数据/推送/后端存储零改动。5 卡一行均分）──
+  // ── 消息中心横向快捷入口栏（v3.x badge v2 新版面板，5 卡一行均分）：
+  // 赞与收藏（like_post+like_comment+收藏未读水位计数）/ 新增关注（粉丝水位计数）/
+  // 评论回复（reply+comment 合并，沿用 v2.0.7 先例）/ 转发与@（mention+forward）/
+  // 私信。收藏/关注已读走水位回报（拉取即已读），其余点进列表页清行级 read 标记 ──
   Widget _buildMsgCenter() {
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: Row(
         children: [
-          _entry('日志获赞', _unread.likePost, _likeHeartIcon, onTap: () => _openList('like_post')),
+          _entry('赞与收藏', _likePost + _likeComment + _favoriteNew, _likeHeartIcon,
+              onTap: _openLikes),
           const SizedBox(width: 8),
-          _entry('评论获赞', _unread.likeComment, _likeCommentIcon, onTap: () => _openList('like_comment')),
+          _entry('新增关注', _newFollowers, _followIcon, onTap: _openNewFollowers),
           const SizedBox(width: 8),
-          // 评论回复（合并入口）：别人回复我的评论 + 别人评论我的帖子
-          _entry('评论回复', _unread.reply + _unread.comment, _replyIcon, onTap: () => _openList('reply')),
+          _entry('评论回复', _replies, _replyIcon, onTap: () => _openList('reply')),
           const SizedBox(width: 8),
-          _entry('转发与@', _unread.mention, _mentionIcon, onTap: () => _openList('mention')),
+          _entry('转发与@', _fwdMentions, _mentionIcon, onTap: () => _openList('mention')),
           const SizedBox(width: 8),
           _entry('私信', _dmUnread, _dmIcon, onTap: _openDm),
         ],
       ),
     );
+  }
+
+  /// 赞与收藏合并列表（like_post + like_comment 聚合，收藏未读只计入角标数）
+  void _openLikes() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(
+          builder: (_) => NotificationListPage(type: 'likes', onChanged: _refreshUnread),
+        ))
+        .whenComplete(_refreshUnread);
+  }
+
+  /// 新增关注 → 我的粉丝列表弹窗（水位已读由拉取回报完成，无需列表页动作）
+  Future<void> _openNewFollowers() async {
+    try {
+      final uid = await MeState.instance.uid();
+      if (!mounted) return;
+      await showFollowListSheet(context, uid: uid, isFollowers: true);
+    } on ApiException {
+      // 未登录/会话失效：静默（入口栏仅登录态渲染，正常到不了这）
+    }
+    _refreshUnread();
   }
 
   void _openList(String type) {
@@ -406,32 +448,14 @@ class _BazaarTabState extends State<BazaarTab> with WidgetsBindingObserver {
         child: Center(child: child),
       );
 
-  /// 日志获赞：红心（线性）
+  /// 日志获赞：红心（线性）—— v3.x 兼任「赞与收藏」合并入口图标
   Widget get _likeHeartIcon => _iconWrap(
         const Icon(Icons.favorite_border, size: 24, color: AppColors.coral),
       );
 
-  /// 评论获赞：对话气泡内嵌红心（独立矢量图标，不拼接符号）
-  Widget get _likeCommentIcon => _iconWrap(
-        SizedBox(
-          width: 24,
-          height: 24,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              const Icon(Icons.chat_bubble_outline, size: 24, color: Color(0xFFE5EFFA)),
-              Positioned(
-                top: 7,
-                child: Icon(Icons.favorite,
-                    size: 10, color: AppColors.coral, shadows: [
-                  Shadow(
-                      color: AppColors.abyss.withValues(alpha: 0.9),
-                      blurRadius: 2),
-                ]),
-              ),
-            ],
-          ),
-        ),
+  /// 新增关注：人形（线性）
+  Widget get _followIcon => _iconWrap(
+        const Icon(Icons.person_outline, size: 26, color: Color(0xFFE5EFFA)),
       );
 
   /// 评论回复：对话框（线性）——合并入口后统一图标（原「收到评论」气泡+笔图标已删）

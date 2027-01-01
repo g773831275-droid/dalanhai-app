@@ -1142,6 +1142,51 @@ class CloudBadgeSummary {
   final Map<String, int> groupUnread;
 }
 
+/// badge v2 新版面板聚合（GET /api/v2/badge，2027-01-01 上线）
+/// 5 大类：赞与收藏（likePost+likeComment+favoriteNew）/ 新增关注 / 评论回复
+/// （reply+comment 合并）/ 转发与@（mention+forward）/ 私信 dmTotal。
+/// watermarks = 收藏/关注水位回显（服务端当前 max created_at，客户端拉取后
+/// 原样 POST /api/v2/badge/watermark 回报即已读，账号维度；无事件回退 1970）。
+class CloudBadgeV2 {
+  const CloudBadgeV2({
+    required this.likePost,
+    required this.likeComment,
+    required this.favoriteNew,
+    required this.newFollowers,
+    required this.replies,
+    required this.forwardsAndMentions,
+    required this.dmTotal,
+    required this.watermarkFavorite,
+    required this.watermarkFollow,
+  });
+
+  factory CloudBadgeV2.fromJson(Map<String, dynamic> j) {
+    final likes = (j['likesAndFavorites'] as Map<String, dynamic>?) ?? const {};
+    final wm = (j['watermarks'] as Map<String, dynamic>?) ?? const {};
+    return CloudBadgeV2(
+      likePost: (likes['likePost'] as num?)?.toInt() ?? 0,
+      likeComment: (likes['likeComment'] as num?)?.toInt() ?? 0,
+      favoriteNew: (likes['favoriteNew'] as num?)?.toInt() ?? 0,
+      newFollowers: (j['newFollowers'] as num?)?.toInt() ?? 0,
+      replies: (j['replies'] as num?)?.toInt() ?? 0,
+      forwardsAndMentions: (j['forwardsAndMentions'] as num?)?.toInt() ?? 0,
+      dmTotal: (j['dmTotal'] as num?)?.toInt() ?? 0,
+      watermarkFavorite: (wm['favorite'] as String?) ?? '1970-01-01 00:00:00',
+      watermarkFollow: (wm['follow'] as String?) ?? '1970-01-01 00:00:00',
+    );
+  }
+
+  final int likePost;
+  final int likeComment;
+  final int favoriteNew;
+  final int newFollowers;
+  final int replies;
+  final int forwardsAndMentions;
+  final int dmTotal;
+  final String watermarkFavorite;
+  final String watermarkFollow;
+}
+
 /// 群详情（GET /api/group/:groupId/info）
 class CloudGroupInfo {
   const CloudGroupInfo({

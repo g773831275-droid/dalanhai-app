@@ -11,6 +11,8 @@ import '../widgets/user_avatar.dart';
 
 /// 消息列表页（v2.9.9 消息中心，4 类共用）：
 /// 日志获赞 / 评论获赞 / 评论回复 / 被@提及
+/// v3.x badge v2 新增虚拟合并入口 'likes'（赞与收藏：like_post+like_comment
+/// 并发拉取合并，收藏未读为水位计数无列表、只并入闹市角标数字）
 /// - like 类按 (postId/commentId) 聚合：「磐石、南十字等4人点赞了你的航海日志」
 /// - reply/mention 逐条展示；条目只承载头像+昵称+动作文案，无日志预览图
 /// - 点击条目 → 标记已读 → 跳日志详情（like_post 定位主体，其余定位评论）
@@ -41,6 +43,8 @@ class _NotificationListPageState extends State<NotificationListPage> {
         return '日志获赞';
       case 'like_comment':
         return '评论获赞';
+      case 'likes':
+        return '赞与收藏'; // v3.x badge v2 合并入口：日志获赞 + 评论获赞（收藏未读并入角标数）
       case 'reply':
         return '评论回复';
       case 'comment':
@@ -99,6 +103,16 @@ class _NotificationListPageState extends State<NotificationListPage> {
         ]);
         list = [...rs[0], ...rs[1]]
           ..sort((a, b) => b.id.compareTo(a.id)); // 新 → 旧
+      } else if (widget.type == 'likes') {
+        // v3.x badge v2 赞与收藏合并入口：并发拉 like_post + like_comment 两类
+        // （同 reply 合并先例，后端存储/接口零改动）；收藏未读为水位计数无列表，
+        // 只并入闹市角标数字。条目来源由 CloudNotification.type 自身区分。
+        final rs = await Future.wait([
+          _api.fetchNotifications(type: 'like_post'),
+          _api.fetchNotifications(type: 'like_comment'),
+        ]);
+        list = [...rs[0], ...rs[1]]
+          ..sort((a, b) => b.id.compareTo(a.id)); // 新 → 旧
       } else {
         list = await _api.fetchNotifications(type: widget.type);
       }
@@ -126,8 +140,12 @@ class _NotificationListPageState extends State<NotificationListPage> {
 
   /// like 类聚合：按 postId（like_post）/ commentId（like_comment）分组，
   /// 新 → 旧排序；组内取最近 2 个昵称，其余「等N人」
+  /// v3.x 'likes' 合并入口同走 like 聚合（like_post 行 commentId=null、
+  /// like_comment 行 commentId 有值，联合键天然分组互不混淆）
   List<_Group> get _groups {
-    if (widget.type != 'like_post' && widget.type != 'like_comment') {
+    if (widget.type != 'like_post' &&
+        widget.type != 'like_comment' &&
+        widget.type != 'likes') {
       return _items.map((n) => _Group(ids: [n.id], actors: [n], postId: n.postId, commentId: n.commentId)).toList();
     }
     final map = <String, _Group>{};
@@ -150,10 +168,13 @@ class _NotificationListPageState extends State<NotificationListPage> {
     switch (widget.type) {
       case 'like_post':
       case 'like_comment':
+      case 'likes':
         final names = actors.take(2).map((x) => x.actorNickname ?? '船长${x.actorId}').toList();
         final head = n <= 2 ? names.join('、') : '${names.join('、')}等$n人';
-        final action =
-            widget.type == 'like_post' ? '点赞了你的航海日志' : '点赞了你的评论';
+        // v3.x 'likes' 合并入口：按条目自身 type 区分文案（同 reply 合并先例）
+        final action = actors.first.type == 'like_comment'
+            ? '点赞了你的评论'
+            : '点赞了你的航海日志';
         return (head, action);
       case 'reply':
         // v2.0.7 合并入口：按条目自身 type 区分来源（回复我的评论 / 评论我的帖子）
@@ -207,10 +228,16 @@ class _NotificationListPageState extends State<NotificationListPage> {
     try {
       // v2.0.7 合并入口：评论回复聚合两类 → 全部已读同步清 reply+comment 两类
       //（后端 read-all 按类型清零，保持存储/接口零改动）
+      // v3.x 赞与收藏合并入口同理：同步清 like_post + like_comment 两类
       if (widget.type == 'reply') {
         await Future.wait([
           _api.markAllNotificationsRead('reply'),
           _api.markAllNotificationsRead('comment'),
+        ]);
+      } else if (widget.type == 'likes') {
+        await Future.wait([
+          _api.markAllNotificationsRead('like_post'),
+          _api.markAllNotificationsRead('like_comment'),
         ]);
       } else {
         await _api.markAllNotificationsRead(widget.type);
