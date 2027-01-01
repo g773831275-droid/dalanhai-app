@@ -63,29 +63,57 @@ class _ComposerPageState extends State<ComposerPage> {
   bool _atPickerOpen = false; // @搜索弹窗是否打开
   VoidCallback? _closeAtPicker; // 弹窗程序化关闭句柄
 
-  /// 选择图片（点击图片槽触发）
-  /// v2.6.1 压缩管线：长边 2048px / 画质 0.7~0.8 / 目标 ≤5MB（后端硬上限 10MB 兜底）；
-  /// 压缩失败 / 超限 → SnackBar 提示，不占槽位
-  Future<void> _pickImage(int slot) async {
-    if (_images.where((x) => x != null).length >= MediaRules.imageMaxPerPost) {
+  /// 选择图片（点击任意空槽触发，统一入口；v3.x 多选对齐大厂交互）
+  /// - `pickMultiImage(limit: 剩余空槽数)`：系统相册原生限张（Android
+  ///   PickMultipleVisualMedia / iOS PHPicker selectionLimit），勾到上限第 n+1 张
+  ///   被系统拦截；limit 校验要求 ≥2，只剩 1 空槽时回退 pickImage 单选
+  /// - 勾选顺序 = 填充顺序：返回列表从左到右填首个空槽，与微信/抖音「勾选顺序
+  ///   即发布顺序」同语义
+  /// - 平台兜底：个别旧 Android 通道不强制 limit → 返回超量时截断到剩余槽位
+  /// - v2.6.1 压缩管线逐张走：长边 2048px / 画质 0.7~0.8 / ≤5MB；单张压缩失败
+  ///   toast 跳过不占槽（其余照常填入）
+  Future<void> _pickImages() async {
+    final free = MediaRules.imageMaxPerPost - _images.where((x) => x != null).length;
+    if (free <= 0) {
       _toast('单次发帖最多 ${MediaRules.imageMaxPerPost} 张图片');
       return;
     }
-    final XFile? picked = await _picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
-    try {
-      // v2.9.3：直接传 XFile（Web 跳过原生压缩用原图；移动端走原生压缩管线）
-      final bytes = await compressImage(picked);
-      setState(() {
+    List<XFile> picked;
+    if (free == 1) {
+      final one = await _picker.pickImage(source: ImageSource.gallery);
+      if (one == null) return;
+      picked = [one];
+    } else {
+      final many = await _picker.pickMultiImage(limit: free);
+      if (many.isEmpty) return; // 用户取消
+      picked = many;
+    }
+    // 兜底截断：正常情况系统已限张，个别通道不拦时取前 free 张
+    if (picked.length > free) {
+      picked = picked.sublist(0, free);
+      _toast('单次发帖最多 ${MediaRules.imageMaxPerPost} 张，已选前 $free 张');
+    }
+    final List<Uint8List> ready = [];
+    for (final x in picked) {
+      try {
+        // v2.9.3：直接传 XFile（Web 跳过原生压缩用原图；移动端走原生压缩管线）
+        ready.add(await compressImage(x));
+      } on MediaValidationException catch (e) {
+        _toast(e.message);
+      } catch (_) {
+        _toast('图片处理失败，已跳过一张');
+      }
+    }
+    if (ready.isEmpty || !mounted) return;
+    setState(() {
+      for (final bytes in ready) {
+        final slot = _images.indexOf(null); // 填首个空槽（左→右）
+        if (slot < 0) break; // 防御：选图期间槽被删除
         _images[slot] = bytes;
         _keys[slot] = null;
-      });
-      _pumpUploads(); // 选图即入队串行预上传
-    } on MediaValidationException catch (e) {
-      _toast(e.message);
-    } catch (_) {
-      _toast('图片处理失败，请换一张试试');
-    }
+      }
+    });
+    _pumpUploads(); // 选图即入队串行预上传
   }
 
   /// 上传失败结构化排障日志（release 静默，同 cloud_api._ossDebug 规范）：
@@ -130,31 +158,47 @@ class _ComposerPageState extends State<ComposerPage> {
           _uploadDone = 0;
         });
         for (final i in pending) {
+          // v3.x 补位安全：先捕获字节实例再 await——上传期间用户可能删除/
+          // 左移导致槽位挪动，完成后按实例重新定位回填 key（找不到=图已删
+          // → 丢弃 key）；实例还在但换了槽位 → key 跟图走，不错位
+          final Uint8List? bytes = _images[i];
+          if (bytes == null) continue; // 槽位因删除/补位移空（pending 快照过期）
           try {
-            final key = await _api.uploadImage(_images[i]!, ext: 'jpg');
+            final key = await _api.uploadImage(bytes, ext: 'jpg');
             if (!mounted) return;
-            if (_images[i] == null) continue; // 上传期间槽被删除 → 丢弃 key
+            final idx = _images.indexOf(bytes);
+            if (idx < 0) continue; // 上传期间该图被删除 → 丢弃 key
             setState(() {
-              _keys[i] = key;
+              _keys[idx] = key;
               _uploadDone++;
             });
           } on ImageUploadFailure catch (f) {
             if (!mounted) return;
-            await _logUploadFailure(f, i); // 结构化排障日志（分类：risk限流/IP频控/超时/签名/文件校验/其他）
+            final idx = _images.indexOf(bytes);
+            await _logUploadFailure(f, idx >= 0 ? idx : i); // 结构化排障日志（分类：risk限流/IP频控/超时/签名/文件校验/其他）
             _toast('图片上传失败，请删除该图后重新选择'); // 文案不变
             setState(() {
-              _images[i] = null;
-              _keys[i] = null;
+              if (idx >= 0) {
+                _images.removeAt(idx);
+                _images.add(null);
+                _keys.removeAt(idx);
+                _keys.add(null);
+              }
             });
             return; // 中止泵，待用户处理
           } catch (e) {
             if (!mounted) return;
+            final idx = _images.indexOf(bytes);
             await _logUploadFailure(
-                ImageUploadFailure('put_sign', 'other', '$e'), i);
+                ImageUploadFailure('put_sign', 'other', '$e'), idx >= 0 ? idx : i);
             _toast('图片上传失败，请删除该图后重新选择'); // 文案不变
             setState(() {
-              _images[i] = null;
-              _keys[i] = null;
+              if (idx >= 0) {
+                _images.removeAt(idx);
+                _images.add(null);
+                _keys.removeAt(idx);
+                _keys.add(null);
+              }
             });
             return; // 中止泵，待用户处理
           }
@@ -174,10 +218,15 @@ class _ComposerPageState extends State<ComposerPage> {
   }
 
   /// 删除图片（点击已选图片）—— 已传 key 一并作废（无引用对象走 OSS 生命周期清退）
+  /// 删除图片（点已填槽触发）—— v3.x 左移补位：右侧图片整体左移，
+  /// 保持「已填槽从 0 起连续」的不变量（多选填充找首个空槽依赖此语义）；
+  /// _keys 同步移动，已上传产物跟着图走，不错位
   void _removeImage(int slot) {
     setState(() {
-      _images[slot] = null;
-      _keys[slot] = null;
+      _images.removeAt(slot);
+      _images.add(null);
+      _keys.removeAt(slot);
+      _keys.add(null);
     });
   }
 
@@ -442,7 +491,7 @@ class _ComposerPageState extends State<ComposerPage> {
                           Expanded(
                             child: _ImageSlot(
                               image: _images[i],
-                              onTap: () => _images[i] == null ? _pickImage(i) : _removeImage(i),
+                              onTap: () => _images[i] == null ? _pickImages() : _removeImage(i),
                             ),
                           ),
                         ],
