@@ -78,6 +78,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
+    // v2.0.8 选图器切 App 内 wechat_assets_picker（photo_manager 全 channel mock
+    // 不现实）→ 测试强制走系统降级通道，压的还是原 mock 链路；
+    // App 内选图器网格 UI 由 AVD 真机实测覆盖
+    ComposerPage.forceSystemPickerForTest = true;
     // 测试环境默认 UnsupportedFlutterImageCompress（真机由 plugin registry 注册），
     // 换成 Common 实现 → 走 MethodChannel('flutter_image_compress') → 下方 mock 接管
     FlutterImageCompressPlatform.instance = FlutterImageCompressCommon();

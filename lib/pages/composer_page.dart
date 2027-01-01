@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:image_picker_android/image_picker_android.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart'
     show ImagePickerPlatform;
+import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 import '../theme/colors.dart';
 import '../services/cloud_api.dart';
 import '../services/cloud_feed.dart';
@@ -27,6 +28,12 @@ class ComposerPage extends StatefulWidget {
 
   final Set<String>? initialTags;
 
+  /// 仅测试用开关（转发到 _ComposerPageState，私有类无法从测试文件直接引用）
+  @visibleForTesting
+  static bool get forceSystemPickerForTest => _ComposerPageState.forceSystemPickerForTest;
+  @visibleForTesting
+  static set forceSystemPickerForTest(bool v) => _ComposerPageState.forceSystemPickerForTest = v;
+
   @override
   State<ComposerPage> createState() => _ComposerPageState();
 }
@@ -34,6 +41,12 @@ class ComposerPage extends StatefulWidget {
 class _ComposerPageState extends State<ComposerPage> {
   final _textCtrl = TextEditingController();
   final _focusNode = FocusNode(); // 主输入框焦点（@弹窗打开期间保持键盘）
+
+  /// 仅测试用：跳过 App 内选图器直接走系统通道（photo_manager 全 channel mock
+  /// 不现实，widget 测试压降级链路；App 内选图器 UI 由 AVD 真机实测覆盖）
+  @visibleForTesting
+  static bool forceSystemPickerForTest = false;
+
   final _selectedTags = <String>{};
   // v2.6.1 媒体规范：单帖最多 4 张（后端强校验，前端同规则前置拦截）
   // v2.9.12：直存压缩产物字节（此前 base64 dataUrl 中转，+33% 内存且上传再解码）
@@ -66,13 +79,12 @@ class _ComposerPageState extends State<ComposerPage> {
   bool _atPickerOpen = false; // @搜索弹窗是否打开
   VoidCallback? _closeAtPicker; // 弹窗程序化关闭句柄
 
-  /// 选择图片（点击任意空槽触发，统一入口；v3.x 多选对齐大厂交互）
-  /// - `pickMultiImage(limit: 剩余空槽数)`：系统相册原生限张（Android
-  ///   PickMultipleVisualMedia / iOS PHPicker selectionLimit），勾到上限第 n+1 张
-  ///   被系统拦截；limit 校验要求 ≥2，只剩 1 空槽时回退 pickImage 单选
-  /// - 勾选顺序 = 填充顺序：返回列表从左到右填首个空槽，与微信/抖音「勾选顺序
-  ///   即发布顺序」同语义
-  /// - 平台兜底：个别旧 Android 通道不强制 limit → 返回超量时截断到剩余槽位
+  /// 选择图片（点击任意空槽触发，统一入口；v2.0.8 自研选图器路线 A）
+  /// - App 内选图器（wechat_assets_picker，微信同款）：网格勾选 + 角标序号
+  ///   （勾选顺序 1/2/3/4 显示在图上），勾选顺序 = 返回顺序 = 从左到右填充序；
+  ///   maxAssets = 剩余空槽数，第 n+1 张在网格内勾不了（应用层强制）
+  /// - 权限拒绝 / 选图器异常 → 降级回系统 Photo Picker 通道（_pickMultiWithLimit，
+  ///   系统层限张 + 截断兜底；顺序为系统返回序）
   /// - v2.6.1 压缩管线逐张走：长边 2048px / 画质 0.7~0.8 / ≤5MB；单张压缩失败
   ///   toast 跳过不占槽（其余照常填入）
   Future<void> _pickImages() async {
@@ -81,23 +93,16 @@ class _ComposerPageState extends State<ComposerPage> {
       _toast('单次发帖最多 ${MediaRules.imageMaxPerPost} 张图片');
       return;
     }
-    List<XFile> picked;
-    if (free == 1) {
-      final one = await _picker.pickImage(source: ImageSource.gallery);
-      if (one == null) return;
-      picked = [one];
-    } else {
-      picked = await _pickMultiWithLimit(free);
-      if (picked.isEmpty) return; // 用户取消
-    }
-    // 兜底截断：Photo Picker 通道系统强制限张不会超量；仅 Android <13 的
-    // GET_CONTENT 回退通道可能超量 → 取前 free 张
-    if (picked.length > free) {
-      picked = picked.sublist(0, free);
+    final picked = await _pickViaAssetGrid(free);
+    if (picked == null || picked.isEmpty) return; // 用户取消（含降级通道取消）
+    // 兜底截断：选图器 maxAssets 已限张，防御性保留
+    List<XFile> list = picked;
+    if (list.length > free) {
+      list = list.sublist(0, free);
       _toast('单次发帖最多 ${MediaRules.imageMaxPerPost} 张，已选前 $free 张');
     }
     final List<Uint8List> ready = [];
-    for (final x in picked) {
+    for (final x in list) {
       try {
         // v2.9.3：直接传 XFile（Web 跳过原生压缩用原图；移动端走原生压缩管线）
         ready.add(await compressImage(x));
@@ -117,6 +122,47 @@ class _ComposerPageState extends State<ComposerPage> {
       }
     });
     _pumpUploads(); // 选图即入队串行预上传
+  }
+
+  /// App 内选图器（wechat_assets_picker 10.x，路线 A）：
+  /// - 返回 null = 用户取消；空列表 = 未选中
+  /// - AssetEntity → originFile（原图全量）→ XFile 接现有压缩管线，
+  ///   网格预览用缩略图不做全量解码（性能）
+  /// - 异常（权限被拒未授权、photo_manager 初始化失败等）→ 降级系统通道，
+  ///   返回系统通道结果（可能为空 = 取消）
+  Future<List<XFile>?> _pickViaAssetGrid(int free) async {
+    if (forceSystemPickerForTest) {
+      return _pickViaSystem(free);
+    }
+    try {
+      final assets = await AssetPicker.pickAssets(
+        context,
+        pickerConfig: AssetPickerConfig(
+          maxAssets: free,
+          requestType: RequestType.image, // 只选图片（视频走图片压缩管线必错）
+          themeColor: AppColors.gold, // 大蓝海金色主题（角标/选中态/确认条）
+        ),
+      );
+      if (assets == null) return null; // 用户关闭/取消
+      final List<XFile> out = [];
+      for (final a in assets) {
+        final f = await a.originFile;
+        if (f != null) out.add(XFile(f.path)); // photo_manager 3.x 返回 dart:io File
+      }
+      return out;
+    } catch (_) {
+      return _pickViaSystem(free);
+    }
+  }
+
+  /// 系统通道（降级路径）：App 内选图器不可用（权限被拒/异常）时走
+  /// Photo Picker 强限张多选；剩 1 槽回退 pickImage 单选。空/null=取消。
+  Future<List<XFile>?> _pickViaSystem(int free) async {
+    if (free == 1) {
+      final one = await _picker.pickImage(source: ImageSource.gallery);
+      return one == null ? null : [one];
+    }
+    return await _pickMultiWithLimit(free);
   }
 
   /// 多选强制走系统 Photo Picker（PickMultipleVisualMedia(limit)）：

@@ -48,6 +48,7 @@ dependencies:
 
   # 图片选择（发帖/头像）
   image_picker: ^1.1.2
+  wechat_assets_picker: ^10.1.3 # 自研选图路线 A：微信同款 App 内资产选择器（角标序号保留勾选顺序；photo_manager 传递依赖）
   image_picker_android: ^0.8.13+25 # 显式声明：composer 多选需置 useAndroidPhotoPicker 强制 Photo Picker 限张（原为传递依赖）
   image_picker_platform_interface: ^2.11.2 # 同上：ImagePickerPlatform.instance 类型判定
 

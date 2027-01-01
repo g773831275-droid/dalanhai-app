@@ -10,6 +10,14 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29"/>
+    <!-- v2.0.8 自研选图器（wechat_assets_picker/photo_manager）：App 内相册网格，
+         Android 13+ 分媒体类型申请；14+ 半授权「仅限选定照片」走 VISUAL_USER_SELECTED；
+         12 及以下回退旧 READ_EXTERNAL_STORAGE（maxSdkVersion=32） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
     <application
         android:label="大蓝海"
         android:name="${applicationName}"
