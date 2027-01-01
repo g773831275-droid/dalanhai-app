@@ -74,8 +74,8 @@ dalanhai-app/
 │   │   ├── media_rules.dart           # 媒体规范常量（与后端 MEDIA_RULES 对齐：10MB/2048/4张、30MB/30s/1条）
 │   │   ├── image_pipeline.dart        # 图片压缩（flutter_image_compress，两档 78→70，>10MB 拦截）
 │   │   ├── video_pipeline.dart        # 视频转码（video_compress；①原始时长>30s 拒 ②转码 ③输出≤30MB≤30s 校验）
-│   │   ├── cloud_api.dart             # API 客户端（统一 {code,msg,data} + oss put-sign 直传 + media/sign + 发帖；v2.7 /api/post/* 七方法；v2.9.6 增 follow/follow-status/followers/following/userProfile/userPosts/likedPosts/unblock/blocklist + updateProfile bio + @visibleForTesting httpClientOverride 注入；onAuthenticated 静态回调 = 鉴权后落库 hook；v2.9.9 增 sendDm/dm 会话/通知/密码找回 + v2.9.11 增 closeAccount()、searchUsers 返回带 closed；v2.9.12 增 **共享 http.Client 连接池（_shared()，host 变更才重建，勿改回每请求新建——keep-alive 依赖它）** + _putObjectStream 视频流式直传（openRead 边读边发，勿改回 readAsBytes）+ _ossDebug kReleaseMode 守卫（勿删守卫——debugPrint release 照打）+ signMedia postId int.tryParse 防御）
-│   │   ├── cloud_models.dart          # 云端 DTO（CloudPost/CloudAuthor/PagedPosts/CloudComment/LikeResult/ReportResult/TagStat/AuthUser/LoginResult/CloudCaptain；v2.9.6 增 CloudUserProfile/Stats/Certificate/UserEntry/PagedUsers/FollowResult/FollowStatus + cloudCertIslandToLocal）
+│   │   ├── cloud_api.dart             # API 客户端（统一 {code,msg,data} + oss put-sign 直传 + media/sign + 发帖；v2.7 /api/post/* 七方法；v2.9.6 增 follow/follow-status/followers/following/userProfile/userPosts/likedPosts/unblock/blocklist + updateProfile bio + @visibleForTesting httpClientOverride 注入；onAuthenticated 静态回调 = 鉴权后落库 hook；v2.9.9 增 sendDm/dm 会话/通知/密码找回 + v2.9.11 增 closeAccount()、searchUsers 返回带 closed；v2.9.12 增 **共享 http.Client 连接池（_shared()，host 变更才重建，勿改回每请求新建——keep-alive 依赖它）** + _putObjectStream 视频流式直传（openRead 边读边发，勿改回 readAsBytes）+ _ossDebug kReleaseMode 守卫（勿删守卫——debugPrint release 照打）+ signMedia postId int.tryParse 防御；v3.x badge v2 增 fetchBadgeV2（GET /api/v2/badge）+ reportBadgeWatermark（POST /api/v2/badge/watermark））
+│   │   ├── cloud_models.dart          # 云端 DTO（CloudPost/CloudAuthor/PagedPosts/CloudComment/LikeResult/ReportResult/TagStat/AuthUser/LoginResult/CloudCaptain；v2.9.6 增 CloudUserProfile/Stats/Certificate/UserEntry/PagedUsers/FollowResult/FollowStatus + cloudCertIslandToLocal；v3.x 增 CloudBadgeV2——badge v2 五大类 + watermarks 回显）
 │   │   ├── session_store.dart         # v2.7 JWT 登录态持久化；**v2.9.6 域名单点**：defaultBaseUrl=https://api.idalanhai.com 唯一线上域名（代码单点管理，restore 强制注入并清除设备端持久化旧 baseUrl 残留键 dalanhai_api_base）
 │   │   ├── social_state.dart          # v2.9.6 社交全局状态单例：MeState（本人云端 uid 缓存，登出 clear）+ FollowState（关注状态 Map 缓存 + notifyListeners，toggle 成功才写缓存——详情页/他人主页双向实时联动）
 │   │   ├── cloud_feed.dart            # v2.7 云端瀑布流 Loader（分页累积/筛选/触底加载/点赞同步/拉黑移除/签名预热，ChangeNotifier；代际守卫 _gen 勿删）
@@ -83,7 +83,7 @@ dalanhai-app/
 │   ├── tabs/
 │   │   ├── islands_tab.dart            # 航海报 + 四岛卡片
 │   │   ├── port_tab.dart               # 港口瀑布流（单列时间线 v2.9.2；作者头像点击→他人主页）
-│   │   ├── bazaar_tab.dart             # 闹市群列表
+│   │   ├── bazaar_tab.dart             # 闹市 Tab：消息中心 5 卡入口（v3.x badge v2：赞与收藏/新增关注/评论回复/转发与@/私信 + 水位回报）+ 岛屿社群 + 同好酒馆
 │   │   └── captain_tab.dart            # v2.9.6 本人管理视角：hero 卡片（头像/昵称/航级标签占位/简介 + 竖排【编辑资料】【账号设置】双按钮）→ 统计栏（关注/粉丝可点弹列表）→ 征服证书横滚 → 航海日志/SAIL LOG 双 Tab（我的日志/点赞的日志）→ 页脚；**底部船员服务已收拢进账号设置页**；订阅 DataStore 打卡通知 → 600ms 去抖重拉 profile（统计联动修复，refreshDebounce 可测试注入）
 │   ├── pages/
 │   │   ├── island_detail_page.dart     # 详情页（大数字 + 21 天进度格 + 云端打卡；镜像同步传 totalDays 全历史口径）
@@ -98,7 +98,7 @@ dalanhai-app/
 │   │   ├── group_page.dart             # 群聊（消息气泡左浅米右金 + 输入栏；成员头像点击→成员主页，closed 拦截；v2.9.12 轮询挂 WidgetsBindingObserver 后台停/前台恢复，勿删 observer）
 │   │   ├── dm_chat_page.dart           # v2.9.9 私信会话（10s 轮询 + v2.9.12 生命周期感知后台停/前台恢复；对方头像云端加载+点击→对方主页，closed 拦截）
 │   │   ├── dm_conversations_page.dart  # v2.9.9 私信会话列表（金色昵称 + coral 未读角标）
-│   │   ├── notification_list_page.dart # v2.9.9 消息中心（4 类互动通知聚合 + 全部已读）
+│   │   ├── notification_list_page.dart # v2.9.9 消息中心（4 类互动通知聚合 + 全部已读；v3.x 增虚拟合并入口 'likes' 赞与收藏 / 'reply' 评论回复 / 'mention' 转发与@——并发拉两类合并按 id DESC，全部已读齐清两类）
 │   │   ├── forgot_password_page.dart   # v2.9.9 密码找回（三步流：账号→验证码→新密码）
 │   │   ├── password_settings_page.dart # v2.9.9 密码设置（设置/修改密码）
 │   │   ├── profile_page.dart           # v2.9.9 补设密码的昵称补充页
