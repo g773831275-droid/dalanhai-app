@@ -189,7 +189,7 @@ class _SignedImageThumbState extends State<SignedImageThumb> {
 /// [authorUid]/[authorNickname] 发帖人信息（保存水印溯源用，由调用方传入）
 /// [urlByIndex] 自定义 URL 解析器（2027-01-02 群聊图片方案 B 统一接入）：
 /// 传它则不走 postId 基 media/sign 签名链（群聊是 ossKey 基 urlForKey），
-/// 此时 [postId] 传 0 不使用；单图传 count=1
+/// 此时 [postId] 传 null 不使用；单图传 count=1
 Future<void> showImageViewer(
   BuildContext context, {
   int? postId,
@@ -199,8 +199,10 @@ Future<void> showImageViewer(
   required String? authorNickname,
   Future<String?> Function(int index)? urlByIndex,
 }) {
+  // 两条签名链必须二选一（修 01-02 bug：原 assert 条件写反，
+  // 把「两条链同时给」的群聊调用直接 assert 拒掉导致图片点不开）
   assert(
-      (urlByIndex == null) == (postId != null),
+      (urlByIndex != null) != (postId != null),
       'postId（帖子签名链）与 urlByIndex（自定义解析链）必须二选一');
   return Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
     opaque: false,

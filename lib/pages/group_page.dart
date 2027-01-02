@@ -1758,7 +1758,6 @@ class _ImageMsgBody extends StatelessWidget {
   void _openViewer(BuildContext context, GroupImagePayload p, CloudGroupMessage msg) {
     showImageViewer(
       context,
-      postId: 0, // urlByIndex 模式不使用（assert 要求二选一）
       count: 1,
       authorUid: msg.senderUid,
       authorNickname: msg.senderName == '我' ? null : msg.senderName,
