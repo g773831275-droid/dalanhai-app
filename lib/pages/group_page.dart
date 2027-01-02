@@ -13,7 +13,7 @@ import '../services/sticker_manifest.dart';
 import '../widgets/net_image.dart';
 import '../widgets/post_share_msg_card.dart';
 import '../services/media_sign_cache.dart';
-import '../services/image_save_service.dart';
+import '../widgets/image_viewer.dart';
 import '../data/group_message_db.dart';
 import '../widgets/keyboard_dismiss.dart';
 import '../services/social_state.dart';
@@ -1751,194 +1751,20 @@ class _ImageMsgBody extends StatelessWidget {
     );
   }
 
-  /// 群聊轻量全屏查看器：key 基签名渲染（MediaSignCache.urlForKey），
-  /// InteractiveViewer 捏合缩放；与帖子查看器（postId 基 media/sign）不同链路
-  /// v2.0.7：长按支持保存到相册（复用 ImageSaveService 水印保存链路）；
-  /// 水印溯源用发送者信息（本地乐观消息 senderName='我' → 传 null 回退「船长+uid」）
+  /// 群聊图片查看器（2027-01-02 方案 B：统一复用帖子全屏查看器 showImageViewer，
+  /// 双击锚点放大/下滑关闭/捏合平移全屏边界与港口帖完全同源）：
+  /// urlByIndex 走 ossKey 基签名（MediaSignCache.urlForKey），不走 postId 媒体签名链；
+  /// 长按保存水印溯源用发送者信息（本地乐观消息 senderName='我' → 传 null 回退「船长+uid」）
   void _openViewer(BuildContext context, GroupImagePayload p, CloudGroupMessage msg) {
-    Navigator.of(context).push(MaterialPageRoute(
-      fullscreenDialog: true,
-      builder: (_) => _ChatImageViewer(
-        ossKey: p.key,
-        senderUid: msg.senderUid,
-        senderNickname: msg.senderName == '我' ? null : msg.senderName,
-      ),
-    ));
-  }
-}
-
-/// 群聊图片全屏查看器（阶段 1 最小可用版）
-/// v2.0.7：长按弹出「保存图片 / 取消」，保存复用 ImageSaveService
-/// （下载原图→发送者水印合成→gal 入库，权限由 gal 自动请求、异常全兜底），
-/// 与港口帖子图片保存同一套代码；图片未加载完成/已过期时不给保存入口
-class _ChatImageViewer extends StatefulWidget {
-  final String ossKey;
-  final int senderUid; // 水印溯源（保存人无关，固定发送者）
-  final String? senderNickname; // 空 → 水印回退「船长+uid」
-  const _ChatImageViewer({
-    required this.ossKey,
-    required this.senderUid,
-    this.senderNickname,
-  });
-  @override
-  State<_ChatImageViewer> createState() => _ChatImageViewerState();
-}
-
-class _ChatImageViewerState extends State<_ChatImageViewer>
-    with TickerProviderStateMixin {
-  bool _saving = false; // 保存防重入
-
-  // ── 双击放大/还原（2027-01-02 对齐帖子查看器，方案 A）──
-  // 平移边界修复根因：子组件必须撑满视口（width/height: double.infinity），
-  // InteractiveViewer 的拖动边界=子组件场景尺寸，原图固有尺寸子组件会把
-  // 平移钳在原图框内（大厂手感=放大后可全屏自由平移）
-  final TransformationController _transform = TransformationController();
-  TapDownDetails? _doubleTapDetails;
-  AnimationController? _animCtrl;
-
-  @override
-  void dispose() {
-    _animCtrl?.dispose();
-    _transform.dispose();
-    super.dispose();
-  }
-
-  void _onDoubleTapDown(TapDownDetails d) => _doubleTapDetails = d;
-
-  void _onDoubleTap() {
-    if (_transform.value.getMaxScaleOnAxis() > 1.05) {
-      _animateTransform(Matrix4.identity()); // 已放大 → 还原
-    } else {
-      const double zoom = 2.5;
-      final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
-      // 以双击点为锚放大：M = T(-p·(s-1)) · S(s)（显式构造，避免弃用 API）
-      final tx = -pos.dx * (zoom - 1);
-      final ty = -pos.dy * (zoom - 1);
-      _animateTransform(Matrix4(
-        zoom, 0, 0, tx,
-        0, zoom, 0, ty,
-        0, 0, 1, 0,
-        0, 0, 0, 1,
-      ));
-    }
-  }
-
-  void _animateTransform(Matrix4 target) {
-    _animCtrl?.dispose();
-    final ctrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 200));
-    _animCtrl = ctrl;
-    final anim = Matrix4Tween(begin: _transform.value, end: target)
-        .animate(CurvedAnimation(parent: ctrl, curve: Curves.easeOut));
-    anim.addListener(() => _transform.value = anim.value);
-    ctrl.forward();
-  }
-
-  // ── 长按保存图片（与帖子查看器同款交互）──────────────────
-
-  void _showSaveSheet(String url) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF0B1220),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (BuildContext sheetCtx) {
-        return SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ListTile(
-              leading: const Icon(Icons.save_alt_outlined, color: Color(0xFFEAF2FF)),
-              title: const Text('保存图片',
-                  style: TextStyle(color: Color(0xFFEAF2FF), fontSize: 16)),
-              subtitle: const Text('保存的图片带水印',
-                  style: TextStyle(color: AppColors.textHint, fontSize: 12)),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                _saveImage(url);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.close, color: AppColors.textSecondary),
-              title: const Text('取消',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 16)),
-              onTap: () => Navigator.of(sheetCtx).pop(),
-            ),
-            const SizedBox(height: 8),
-          ]),
-        );
-      },
-    );
-  }
-
-  Future<void> _saveImage(String url) async {
-    if (_saving) return; // 防重复触发
-    _saving = true;
-    final String? error = await ImageSaveService.saveWithWatermark(
-      url,
-      posterUid: widget.senderUid,
-      posterNickname: widget.senderNickname,
-    );
-    _saving = false;
-    if (!mounted) return;
-    if (error == null) {
-      showSuccessToast(context, '已保存到相册');
-    } else {
-      showAlertToast(context, error);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        iconTheme: const IconThemeData(color: Colors.white70),
-        elevation: 0,
-      ),
-      body: FutureBuilder<String?>(
-        future: MediaSignCache.instance.urlForKey(widget.ossKey),
-        builder: (context, snap) {
-          final url = snap.data;
-          if (snap.connectionState == ConnectionState.waiting && url == null) {
-            return const Center(
-                child: CircularProgressIndicator(color: AppColors.gold));
-          }
-          if (url == null || url.isEmpty) {
-            return const Center(
-                child: Text('图片已过期',
-                    style: TextStyle(color: Colors.white70, fontSize: 14)));
-          }
-          // 对齐帖子查看器结构（2027-01-02 方案 A）：InteractiveViewer 铺满
-          // body + 子组件撑满视口（width/height: double.infinity + contain），
-          // 平移边界=全屏 → 放大后可全屏自由平移；双击锚点放大/还原；
-          // 长按保存与捏合/双击互不冲突（独立识别器）
-          return InteractiveViewer(
-            transformationController: _transform,
-            minScale: 1.0,
-            maxScale: 5,
-            child: GestureDetector(
-              onDoubleTapDown: _onDoubleTapDown,
-              onDoubleTap: _onDoubleTap,
-              onLongPress: () => _showSaveSheet(url),
-              child: SizedBox.expand(
-                // 磁盘缓存大图（viewer 模式 1080 副本，黑底零淡入命中秒显）；
-                // 仅点开时挂载加载，不随列表预加载；404 → 过期文字。
-                // 长按保存：签名 URL 就绪才挂手势（未加载/过期无保存入口）
-                child: ChatNetworkImage(
-                  url: url,
-                  fit: BoxFit.contain,
-                  width: double.infinity,
-                  height: double.infinity,
-                  viewerMode: true,
-                  errorWidget: const Text('图片已过期',
-                      style: TextStyle(color: Colors.white70, fontSize: 14)),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
+    showImageViewer(
+      context,
+      postId: 0, // urlByIndex 模式不使用（assert 要求二选一）
+      count: 1,
+      authorUid: msg.senderUid,
+      authorNickname: msg.senderName == '我' ? null : msg.senderName,
+      urlByIndex: (i) => i == 0
+          ? MediaSignCache.instance.urlForKey(p.key)
+          : Future.value(null),
     );
   }
 }

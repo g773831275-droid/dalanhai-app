@@ -187,14 +187,21 @@ class _SignedImageThumbState extends State<SignedImageThumb> {
 
 /// 唤起全屏大图预览（透明路由，黑色渐入）
 /// [authorUid]/[authorNickname] 发帖人信息（保存水印溯源用，由调用方传入）
+/// [urlByIndex] 自定义 URL 解析器（2027-01-02 群聊图片方案 B 统一接入）：
+/// 传它则不走 postId 基 media/sign 签名链（群聊是 ossKey 基 urlForKey），
+/// 此时 [postId] 传 0 不使用；单图传 count=1
 Future<void> showImageViewer(
   BuildContext context, {
-  required int postId,
+  int? postId,
   required int count,
   int initialIndex = 0,
   required int authorUid,
   required String? authorNickname,
+  Future<String?> Function(int index)? urlByIndex,
 }) {
+  assert(
+      (urlByIndex == null) == (postId != null),
+      'postId（帖子签名链）与 urlByIndex（自定义解析链）必须二选一');
   return Navigator.of(context, rootNavigator: true).push(PageRouteBuilder(
     opaque: false,
     transitionDuration: const Duration(milliseconds: 200),
@@ -205,6 +212,7 @@ Future<void> showImageViewer(
       initialIndex: initialIndex,
       authorUid: authorUid,
       authorNickname: authorNickname,
+      urlByIndex: urlByIndex,
     ),
     transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
   ));
@@ -212,20 +220,25 @@ Future<void> showImageViewer(
 
 class _ImageViewerPage extends StatefulWidget {
   const _ImageViewerPage({
-    required this.postId,
     required this.count,
+    this.postId,
     required this.initialIndex,
     required this.authorUid,
     required this.authorNickname,
+    this.urlByIndex,
   });
 
-  final int postId;
+  /// 帖子 id（urlByIndex == null 时走 MediaSignCache.urlFor 签名链）
+  final int? postId;
   final int count;
   final int initialIndex;
 
   /// 发帖人信息（保存图片水印溯源用；昵称可空，空回退「船长+uid」）
   final int authorUid;
   final String? authorNickname;
+
+  /// 自定义 URL 解析链（群聊 ossKey 基签名，见 showImageViewer 注释）
+  final Future<String?> Function(int index)? urlByIndex;
 
   @override
   State<_ImageViewerPage> createState() => _ImageViewerPageState();
@@ -260,8 +273,11 @@ class _ImageViewerPageState extends State<_ImageViewerPage> {
   /// URL 到位后预取当前 ±1 页（治①：邻页像素提前进 ImageCache）
   Future<void> _loadUrls() async {
     for (var i = 0; i < widget.count; i++) {
-      final String? url =
-          await MediaSignCache.instance.urlFor(widget.postId, index: i);
+      // 双链路分流：urlByIndex（群聊 ossKey 基）优先；缺省走 postId 基签名
+      final String? url = widget.urlByIndex != null
+          ? await widget.urlByIndex!(i)
+          : await MediaSignCache.instance
+              .urlFor(widget.postId!, index: i);
       if (!mounted) return;
       final List<String?> next = List<String?>.from(_urlsN.value);
       next[i] = url;
