@@ -471,32 +471,22 @@ class _GrandBlueAppState extends State<GrandBlueApp> with WidgetsBindingObserver
                         : _tabIndex == 3
                             ? () => kCaptainScrollTopSignal.value++
                             : null,
-                    // 港口页差异化（搜索 v1 前置改造）：关装饰罗盘 + 右上搜索图标
-                    //（44×44 热区）；其他 Tab 不传 = 罗盘照旧、无右侧功能位。
-                    // onTap 待 feat(search-ui) 全屏搜索页落地后接入，当前为占位 no-op
+                    // 港口页差异化（搜索 v1 前置改造）：关装饰罗盘 + 右上搜索图标；
+                    // 热区 = 右缘全高竖条 56dp（2027-01-02 方案 A），图标视觉位置不变
                     showCompass: _tabIndex != 1,
                     trailing: _tabIndex == 1
-                        ? SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              // 主壳不在 Navigator 子树内：必须走全局 navigatorKey
-                              // （同 L266 未登录点船长 Tab 的 AuthPage 跳转方式）
-                              onTap: () {
-                                final BuildContext navCtx =
-                                    appNavigatorKey.currentContext ?? context;
-                                if (!navCtx.mounted) return;
-                                Navigator.of(navCtx).push(MaterialPageRoute(
-                                    builder: (_) => const SearchPage()));
-                              },
-                              child: const Icon(
-                                Icons.search,
-                                size: 24,
-                                color: AppColors.gold,
-                              ),
-                            ),
-                          )
+                        ? const Icon(Icons.search, size: 24, color: AppColors.gold)
+                        : null,
+                    onTrailingTap: _tabIndex == 1
+                        ? () {
+                            // 主壳不在 Navigator 子树内：必须走全局 navigatorKey
+                            // （同 L266 未登录点船长 Tab 的 AuthPage 跳转方式）
+                            final BuildContext navCtx =
+                                appNavigatorKey.currentContext ?? context;
+                            if (!navCtx.mounted) return;
+                            Navigator.of(navCtx).push(MaterialPageRoute(
+                                builder: (_) => const SearchPage()));
+                          }
                         : null,
                   ),
                   // Tab 内容
@@ -619,19 +609,24 @@ class _TopBar extends StatelessWidget {
   final String title;
   final String subtitle;
 
-  /// 点击标题区域回顶（v2.0.7 航海志需求）：仅港口/船长两页传入
-  /// （主壳按 _tabIndex 下发全局回顶信号，监听端自带「已在顶部/无附着」静默防御）；
-  /// null（岛屿/闹市）→ 不挂手势，区域原样不可点。
+  /// 点击整条顶栏回顶（v2.0.7 标题回顶 → 2027-01-02 热区扩为全顶栏全覆盖）：
+  /// 仅港口/船长两页传入（主壳按 _tabIndex 下发全局回顶信号，
+  /// 监听端自带「已在顶部/无附着」静默防御）；null（岛屿/闹市）→ 不挂手势。
+  /// 港口页右上搜索图标为内层手势，竞技场内层优先，不误触回顶。
   final VoidCallback? onTitleTap;
 
   /// 右上罗盘装饰开关（默认 true）—— 港口页传 false 下线装饰罗盘，为搜索图标让位；
   /// 其他 Tab 不传 = 现状不变
   final bool showCompass;
 
-  /// 右侧功能位（44×44 热区，右缘对齐容器 16dp padding）—— 港口页传搜索图标，
-  /// 其他 Tab 传 null = 现状不变。罗盘为 opacity 0.10 水印层不占布局，
-  /// 两者重叠时图标在上层（Stack 子项 z 序）；行高固定 44，44×44 恰好占满不撑高
+  /// 右侧功能位（2027-01-02 方案 A：右缘全高竖条 56dp 热区，含状态栏下方与
+  /// 底部 padding）—— 港口页传搜索图标；其他 Tab 传 null = 现状不变。
+  /// 罗盘为 opacity 0.10 水印层不占布局；图标经竖条内 Center 居中，
+  /// 视觉位置与原 44 行居中一致
   final Widget? trailing;
+
+  /// 右侧功能位点击回调（竖条内层手势，竞技场优先于外层回顶）；null = 不可点
+  final VoidCallback? onTrailingTap;
 
   const _TopBar({
     required this.title,
@@ -639,13 +634,15 @@ class _TopBar extends StatelessWidget {
     this.onTitleTap,
     this.showCompass = true,
     this.trailing,
+    this.onTrailingTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.viewPaddingOf(context).top;
-    return ClipRect(
-      child: Container(
+    final Widget bar = ClipRect(
+      child: Stack(children: [
+        Container(
       padding: EdgeInsets.fromLTRB(16, topPadding + 10, 16, 8),
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -677,15 +674,12 @@ class _TopBar extends StatelessWidget {
                 ),
               ),
             // 标题 + 副标题：H5 默认左对齐（详情页才居中）
-            // 点击标题区域 → 回顶（GestureDetector 只包标题列，不覆盖罗盘等
-            // 其他区域；该区域原本无任何手势，零功能覆盖）
+            // 回顶手势在外层整条顶栏（含状态栏下方 padding，对齐 iOS 点状态栏
+            // 回顶惯例）；岛屿/闹市 onTitleTap=null 不挂手势，行为不变
             Positioned.fill(
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onTitleTap,
-                  child: Column(
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -715,23 +709,41 @@ class _TopBar extends StatelessWidget {
                       ),
                     ),
                   ],
-                  ),
                 ),
               ),
             ),
-            // 右侧功能位：44×44 热区（内容行高 44 恰好占满）；null = 不渲染
-            if (trailing != null)
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: 44,
-                child: Center(child: trailing!),
-              ),
           ],
         ),
       ),
       ),
+        // 右缘功能竖条（2027-01-02 方案 A）：全高（含状态栏下方与底部 padding）
+        // × 56dp 热区；图标在内容 44 行原位居中（视觉不变）；内层手势在竞技场
+        // 优先于外层回顶手势 → 竖条内只触发功能，竖条外整条顶栏回顶
+        if (trailing != null)
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: 56,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTrailingTap,
+              child: Padding(
+                padding: EdgeInsets.only(top: topPadding + 10, bottom: 8),
+                child: Center(child: trailing!),
+              ),
+            ),
+          ),
+      ]),
+    );
+    // 整条顶栏点击回顶（2027-01-02 热区全覆盖）：仅港口/船长传入 onTitleTap，
+    // 包含状态栏下方 padding 区域（对齐 iOS 点状态栏回顶惯例）；
+    // null（岛屿/闹市）→ 原样返回不挂手势，区域不可点行为不变
+    if (onTitleTap == null) return bar;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTitleTap,
+      child: bar,
     );
   }
 }

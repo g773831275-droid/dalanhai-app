@@ -375,21 +375,53 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   Widget _buildTopBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Row(children: [
-        IconButton(
-          icon: const Icon(Icons.arrow_back_ios, size: 20),
-          onPressed: () => Navigator.pop(context),
-        ),
-        Expanded(
-          child: Text('船长主页 · PROFILE',
-              style: AppTypography.titleZh.copyWith(fontSize: 15),
-              textAlign: TextAlign.center),
-        ),
-        const SizedBox(width: 48),
-      ]),
+    // 整条顶栏点击回顶（大厂惯例：微博/小红书同款）：
+    // 外层 GestureDetector 盖满全宽全高（含上下 padding）；
+    // 返回键为内层全高热区（方案 A，含上下 padding 条），图标近旁不误触回顶；
+    // 右侧 48dp 配重保留（标题视觉居中依赖它），划进热区消除点击死角。
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _scrollToTop,
+      child: SizedBox(
+        height: 60,
+        child: Row(children: [
+          // 返回：全高热区贴左缘（原 8dp 边缘死角修复），
+          // 图标 Padding(left:8) 补偿，视觉位置与原 IconButton 居中一致
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => Navigator.pop(context),
+            child: const SizedBox(
+              width: 56,
+              height: double.infinity,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.only(left: 8),
+                  child: Icon(Icons.arrow_back_ios, size: 20),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Row(children: [
+              Expanded(
+                child: Center(
+                  child: Text('船长主页 · PROFILE',
+                      style: AppTypography.titleZh.copyWith(fontSize: 15)),
+                ),
+              ),
+              const SizedBox(width: 56),
+            ]),
+          ),
+        ]),
+      ),
     );
+  }
+
+  /// 点顶栏标题平滑回顶：无附着（加载中/错误态）静默跳过。
+  void _scrollToTop() {
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(0,
+        duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
   }
 
   Widget _buildContent() {

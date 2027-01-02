@@ -19,6 +19,14 @@ class PostDetailPage extends StatefulWidget {
 
 class _PostDetailPageState extends State<PostDetailPage> {
   int _imgIndex = 0;
+  // 点顶栏回顶用（v2.0.8 与云端详情页/他人主页交互对齐）
+  final ScrollController _scrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
 
   Post? _findPost(DataStore store) {
     for (final p in [...seedPosts, ...store.data.posts]) {
@@ -45,19 +53,48 @@ class _PostDetailPageState extends State<PostDetailPage> {
       body: SafeArea(
         child: Column(
           children: [
-            // 顶栏
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(children: [
-                IconButton(icon: const Icon(Icons.arrow_back_ios, size: 20),
-                  onPressed: () => Navigator.pop(context)),
-                Expanded(child: Text('航海日志', style: AppTypography.titleZh, textAlign: TextAlign.center)),
-                const SizedBox(width: 48),
-              ]),
+            // 顶栏：整条点击回顶（外层 GestureDetector 盖满）；返回键为内层
+            // 全高热区（方案 A，含上下 padding 条），图标近旁不误触回顶
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (!_scrollCtrl.hasClients) return;
+                _scrollCtrl.animateTo(0,
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOut);
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: SizedBox(
+                  height: 60,
+                  child: Row(children: [
+                    // 返回：全高热区贴左缘（原 8dp 边缘死角修复），
+                    // 图标 Padding(left:8) 补偿视觉位置
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => Navigator.pop(context),
+                      child: const SizedBox(
+                        width: 56,
+                        height: double.infinity,
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.only(left: 8),
+                            child: Icon(Icons.arrow_back_ios, size: 20),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(child: Center(
+                        child: Text('航海日志', style: AppTypography.titleZh))),
+                    const SizedBox(width: 56),
+                  ]),
+                ),
+              ),
             ),
             // 内容
             Expanded(
               child: SingleChildScrollView(
+                controller: _scrollCtrl,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

@@ -523,32 +523,71 @@ class _CloudPostDetailPageState extends State<CloudPostDetailPage> {
   }
 
   Widget _buildTopBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Row(children: [
-        IconButton(
-          icon: const Icon(Icons.arrow_back_ios, size: 20),
-          onPressed: () => Navigator.pop(context),
-        ),
-        Expanded(
-            child:
-                Text('航海日志', style: AppTypography.titleZh, textAlign: TextAlign.center)),
-        // 右上角「···」：本人 → 删除日志（v2.9.7）；非本人 → 举报/拉黑（v2.9.6）
-        SizedBox(
-          width: 48,
-          child: (!_selfResolved || _fatal != null)
-              ? const SizedBox.shrink()
-              : IconButton(
-                  icon: const Text('···',
-                      style: TextStyle(
-                          color: AppColors.foam,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800)),
-                  onPressed: _showMoreMenu,
+    // 整条顶栏点击回顶（2027-01-02 与主壳顶栏同交互）；
+    // 返回键/「···」为内层全高热区（方案 A：右缘竖条 56dp 全高、返回 48dp 全高，
+    // 均含上下 padding 条，图标视觉位置与原 48 行居中一致），
+    // 手势竞技场内层优先，各只触发自身不误触回顶。
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _scrollToTop,
+      child: SizedBox(
+        height: 60,
+        child: Row(children: [
+          // 返回：全高热区贴左缘（原 8dp 边缘死角修复）；
+          // 图标 Padding(left:8) 补偿，视觉位置与原 IconButton 居中一致
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => Navigator.pop(context),
+            child: const SizedBox(
+              width: 56,
+              height: double.infinity,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.only(left: 8),
+                  child: Icon(Icons.arrow_back_ios, size: 20),
                 ),
-        ),
-      ]),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: Text('航海日志', style: AppTypography.titleZh),
+            ),
+          ),
+          // 右上「···」：本人 → 删除日志（v2.9.7）；非本人 → 举报/拉黑（v2.9.6）；
+          // 热区贴右缘（原 8dp 边缘死角修复），图标 Padding(right:8) 补偿视觉位置；
+          // 未解析/错误态不渲染手势，该区域落回外层 = 回顶
+          SizedBox(
+            width: 56,
+            height: double.infinity,
+            child: (!_selfResolved || _fatal != null)
+                ? null
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _showMoreMenu,
+                    child: const Center(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: 8),
+                        child: Text('···',
+                            style: TextStyle(
+                                color: AppColors.foam,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                  ),
+          ),
+        ]),
+      ),
     );
+  }
+
+  /// 点顶栏平滑回顶（正文+评论区同一滚动视图，animateTo(0) 即回帖子顶部）：
+  /// 无附着（加载中/错误态）静默跳过。
+  void _scrollToTop() {
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(0,
+        duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
   }
 
   Widget _buildBody() {
