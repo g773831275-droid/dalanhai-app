@@ -1784,8 +1784,55 @@ class _ChatImageViewer extends StatefulWidget {
   State<_ChatImageViewer> createState() => _ChatImageViewerState();
 }
 
-class _ChatImageViewerState extends State<_ChatImageViewer> {
+class _ChatImageViewerState extends State<_ChatImageViewer>
+    with TickerProviderStateMixin {
   bool _saving = false; // 保存防重入
+
+  // ── 双击放大/还原（2027-01-02 对齐帖子查看器，方案 A）──
+  // 平移边界修复根因：子组件必须撑满视口（width/height: double.infinity），
+  // InteractiveViewer 的拖动边界=子组件场景尺寸，原图固有尺寸子组件会把
+  // 平移钳在原图框内（大厂手感=放大后可全屏自由平移）
+  final TransformationController _transform = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+  AnimationController? _animCtrl;
+
+  @override
+  void dispose() {
+    _animCtrl?.dispose();
+    _transform.dispose();
+    super.dispose();
+  }
+
+  void _onDoubleTapDown(TapDownDetails d) => _doubleTapDetails = d;
+
+  void _onDoubleTap() {
+    if (_transform.value.getMaxScaleOnAxis() > 1.05) {
+      _animateTransform(Matrix4.identity()); // 已放大 → 还原
+    } else {
+      const double zoom = 2.5;
+      final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+      // 以双击点为锚放大：M = T(-p·(s-1)) · S(s)（显式构造，避免弃用 API）
+      final tx = -pos.dx * (zoom - 1);
+      final ty = -pos.dy * (zoom - 1);
+      _animateTransform(Matrix4(
+        zoom, 0, 0, tx,
+        0, zoom, 0, ty,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+      ));
+    }
+  }
+
+  void _animateTransform(Matrix4 target) {
+    _animCtrl?.dispose();
+    final ctrl = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 200));
+    _animCtrl = ctrl;
+    final anim = Matrix4Tween(begin: _transform.value, end: target)
+        .animate(CurvedAnimation(parent: ctrl, curve: Curves.easeOut));
+    anim.addListener(() => _transform.value = anim.value);
+    ctrl.forward();
+  }
 
   // ── 长按保存图片（与帖子查看器同款交互）──────────────────
 
@@ -1849,37 +1896,48 @@ class _ChatImageViewerState extends State<_ChatImageViewer> {
         iconTheme: const IconThemeData(color: Colors.white70),
         elevation: 0,
       ),
-      body: Center(
-        child: FutureBuilder<String?>(
-          future: MediaSignCache.instance.urlForKey(widget.ossKey),
-          builder: (context, snap) {
-            final url = snap.data;
-            if (snap.connectionState == ConnectionState.waiting && url == null) {
-              return const CircularProgressIndicator(color: AppColors.gold);
-            }
-            if (url == null || url.isEmpty) {
-              return const Text('图片已过期',
-                  style: TextStyle(color: Colors.white70, fontSize: 14));
-            }
-            return InteractiveViewer(
-              maxScale: 5,
-              // 磁盘缓存大图（viewer 模式 1080 副本，黑底零淡入命中秒显）；
-              // 仅点开时挂载加载，不随列表预加载；404 → 过期文字。
-              // 长按保存：签名 URL 就绪才挂手势（未加载/过期无保存入口）；
-              // 长按与捏合缩放/平移互不冲突（独立识别器，按住不动才触发）
-              child: GestureDetector(
-                onLongPress: () => _showSaveSheet(url),
+      body: FutureBuilder<String?>(
+        future: MediaSignCache.instance.urlForKey(widget.ossKey),
+        builder: (context, snap) {
+          final url = snap.data;
+          if (snap.connectionState == ConnectionState.waiting && url == null) {
+            return const Center(
+                child: CircularProgressIndicator(color: AppColors.gold));
+          }
+          if (url == null || url.isEmpty) {
+            return const Center(
+                child: Text('图片已过期',
+                    style: TextStyle(color: Colors.white70, fontSize: 14)));
+          }
+          // 对齐帖子查看器结构（2027-01-02 方案 A）：InteractiveViewer 铺满
+          // body + 子组件撑满视口（width/height: double.infinity + contain），
+          // 平移边界=全屏 → 放大后可全屏自由平移；双击锚点放大/还原；
+          // 长按保存与捏合/双击互不冲突（独立识别器）
+          return InteractiveViewer(
+            transformationController: _transform,
+            minScale: 1.0,
+            maxScale: 5,
+            child: GestureDetector(
+              onDoubleTapDown: _onDoubleTapDown,
+              onDoubleTap: _onDoubleTap,
+              onLongPress: () => _showSaveSheet(url),
+              child: SizedBox.expand(
+                // 磁盘缓存大图（viewer 模式 1080 副本，黑底零淡入命中秒显）；
+                // 仅点开时挂载加载，不随列表预加载；404 → 过期文字。
+                // 长按保存：签名 URL 就绪才挂手势（未加载/过期无保存入口）
                 child: ChatNetworkImage(
                   url: url,
                   fit: BoxFit.contain,
+                  width: double.infinity,
+                  height: double.infinity,
                   viewerMode: true,
                   errorWidget: const Text('图片已过期',
                       style: TextStyle(color: Colors.white70, fontSize: 14)),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
